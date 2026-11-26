@@ -2,6 +2,8 @@
 
 Check whether your Windows PC meets a game's minimum and recommended requirements, and see what frame rates to expect at different graphics settings when performance data is available. The app runs on your PC and opens in your browser. You can check your current setup or try a different CPU or GPU model before upgrading.
 
+![Games screen with title and Steam link search, detected PC specs, and recent searches for Cyberpunk 2077, Hades, and Portal 2](docs/screenshots/games.png)
+
 ## Get started on Windows
 
 On Windows 11 x64, install 64-bit Python 3.13 and open PowerShell in this project's folder. Run these commands for the first setup:
@@ -27,6 +29,13 @@ If PowerShell blocks the launcher script, start the server directly and open the
 3. Open the game and read the **Minimum** and **Recommended** verdicts. The **Requirements** table shows which parts meet each tier and which need a closer look.
 4. Under **Expected FPS**, select **1080p**, **1440p**, or **4K** and compare the graphics presets.
 
+<details>
+<summary>See the My PC screen</summary>
+
+![My PC screen showing the detected CPU, GPU, RAM, and Windows version, with install drive selection and hardware override controls](docs/screenshots/my-pc.png)
+
+</details>
+
 ## What you can do in the app
 
 | Where | What you can do and see |
@@ -40,6 +49,10 @@ The app scans the Windows PC running the server. Automatic GPU selection starts 
 
 ## How to read your results
 
+In this example, Cyberpunk 2077 meets all minimum requirements on a Ryzen 5 5600 and GeForce GTX 1660 SUPER. Both the CPU and GPU fall below the recommended tier.
+
+![Cyberpunk 2077 result showing all seven minimum checks passing and two recommended checks falling short](docs/screenshots/game-results.png)
+
 **Requirements** compares your PC with the game's minimum and recommended specs. Depending on what the source lists, checks can include the CPU, GPU, RAM, video memory, Windows version, DirectX support, and free space or drive type. Storage checks use the install drive you selected.
 
 - **Meets** means your hardware passed that check. **Below** points to a requirement your hardware falls short of.
@@ -47,6 +60,8 @@ The app scans the Windows PC running the server. Automatic GPU selection starts 
 - **Unable to verify** means the scan or the available reference data left a check unresolved. See the row for details. An **Approximate** label identifies a comparison based on benchmark scores for different hardware models.
 
 **Expected FPS** shows average frames per second (FPS) for Low, Medium, High, and Ultra at the selected resolution. **Measured** results come from a matching benchmark. **Estimated** results come from a reference value or forecast. **Unavailable** means the app has no usable result for that combination. Expand a source to see its benchmark settings or estimate details, including 1% low FPS when available.
+
+![Cyberpunk 2077 at 1080p with estimated FPS for Low, Medium, High, and Ultra and a 60 FPS reference marker](docs/screenshots/expected-fps.png)
 
 The on-screen guide marks 60 FPS or higher as **smooth**, 30–59 FPS as **playable**, and under 30 FPS as **choppy**. **Best smooth preset** highlights the highest preset with at least 60 FPS at the selected resolution, using the lower end when a result is a range. Actual FPS can vary with game settings and system conditions.
 
@@ -59,6 +74,8 @@ Add `-NoBrowser` to skip opening the browser automatically. The local database i
 ## Optional AI explanation
 
 With a Groq API key, select **Explain results** on a game page for a compatibility summary, an AI-estimated FPS grid, and a suggested starting preset when available. The grid covers Low, Medium, High, and Ultra at 1080p, 1440p, and 4K. Groq estimates average FPS using the game, your selected hardware, and compatibility details. The app's FPS data and publisher frame-rate targets are excluded from the request. Estimates assume native resolution with ray tracing, upscaling, and frame generation off. The API key stays on the server.
+
+![AI explanation with a compatibility summary, a suggested 1080p Low starting preset, and estimated FPS ranges by resolution and preset](docs/screenshots/ai-explanation.png)
 
 Create a `.env` file next to `launch.ps1` using [.env.example](.env.example) as a template. Replace the placeholder with your key:
 

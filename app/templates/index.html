@@ -275,16 +275,13 @@
         <section id="fps-panel" class="panel table-panel" aria-labelledby="fps-heading">
           <div class="section-heading">
             <div><h2 id="fps-heading" tabindex="-1">Expected FPS</h2><p id="fps-status" role="status">By resolution and graphics preset.</p></div>
-            <div class="fps-actions">
-              <a class="button secondary" href="#explain-heading">AI explanation {{ icon('chevron') }}</a>
-              <fieldset id="resolution" class="segmented">
-                <legend class="visually-hidden">Resolution</legend>
-                <span class="segment-thumb" aria-hidden="true"></span>
-                {% for value in ['1080p', '1440p', '4K'] %}
-                <label><input name="resolution" type="radio" value="{{ value }}"{% if loop.first %} checked{% endif %}><span>{{ value }}</span></label>
-                {% endfor %}
-              </fieldset>
-            </div>
+            <fieldset id="resolution" class="segmented">
+              <legend class="visually-hidden">Resolution</legend>
+              <span class="segment-thumb" aria-hidden="true"></span>
+              {% for value in ['1080p', '1440p', '4K'] %}
+              <label><input name="resolution" type="radio" value="{{ value }}"{% if loop.first %} checked{% endif %}><span>{{ value }}</span></label>
+              {% endfor %}
+            </fieldset>
           </div>
           <ul class="fps-legend" aria-label="Frame rate guide"><li class="pass">60+ smooth</li><li class="unknown">30–59 playable</li><li class="fail">Under 30 choppy</li></ul>
           <div id="fps-results" aria-live="polite"></div>
