@@ -5,15 +5,29 @@ const {chromium} = require('playwright');
   const browser = await chromium.launch({channel: 'msedge', headless: true, args: ['--disable-background-networking']});
   try {
     const page = await browser.newPage({viewport: {width: 1280, height: 860}});
+    const base = process.env.CANIRUNIT_SMOKE_URL || 'http://127.0.0.1:8000';
     const errors = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    await page.goto('http://127.0.0.1:8000/');
+    page.on("pageerror", (error) => {
+      // Chromium can cancel a native transition when automation immediately navigates
+      // again or changes the motion preference between the two documents.
+      if (error.name === 'InvalidStateError' && /^Transition was aborted because of invalid state\. (Page already revealed|ViewTransition opt-in disabled)$/.test(error.message)) return;
+      errors.push(error.message);
+    });
+    await page.goto(base + '/');
     await page.getByRole('heading', {name: 'Can your PC run it?'}).waitFor();
-    await page.getByRole('searchbox').fill('Cyberpunk 2077');
-    const result = page.getByRole('list', {name: 'Game results'}).getByRole('link').first();
+    const search = page.getByRole('combobox');
+    await page.keyboard.press('/');
+    assert(await search.evaluate((element) => element === document.activeElement));
+    await search.fill('Cyberpunk 2077');
+    const result = page.getByRole('listbox', {name: 'Game results'}).getByRole('option').first();
     await result.waitFor();
     await page.keyboard.press('ArrowDown');
-    assert(await result.evaluate((element) => element === document.activeElement));
+    assert.equal(await result.getAttribute('id'), await search.getAttribute('aria-activedescendant'));
+    await page.keyboard.press('Escape');
+    assert.equal(await search.getAttribute('aria-expanded'), 'false');
+    await search.fill('Cyberpunk');
+    await result.waitFor();
+    await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await page.waitForURL('**/games/1091500');
     await page.getByRole('heading', {name: 'Cyberpunk 2077'}).waitFor();
@@ -36,32 +50,53 @@ const {chromium} = require('playwright');
     await page.getByRole('radio', {name: '1080p'}).press('ArrowRight');
     await oldStarted;
     await page.getByRole('radio', {name: '1440p'}).press('ArrowRight');
-    await page.getByText('34', {exact: true}).waitFor();
+    await page.locator('#fps-4K-high .fps-number [aria-label="34"]').waitFor();
     finishOld();
     await oldFinished;
-    assert.equal(await page.getByText('34', {exact: true}).count(), 1);
-    assert.equal(await page.getByText('66', {exact: true}).count(), 0);
+    assert.equal(await page.locator('#fps-4K-high .fps-number [aria-label="34"]').count(), 1);
+    assert.equal(await page.locator('#fps-results [aria-label="66"]').count(), 0);
 
     await page.getByRole('link', {name: 'My PC', exact: true}).click();
     await page.getByRole('heading', {name: 'Detected hardware'}).waitFor();
+    await page.locator('#gpu-select').waitFor();
     const adapters = await page.locator('#gpu-select option').count();
     assert(adapters > 1);
     assert.equal(await page.getByLabel('Evaluation GPU').inputValue(), '');
     await page.getByLabel('Evaluation GPU').selectOption({index: 1});
     await page.getByRole('button', {name: 'Save hardware'}).click();
-    await page.getByText('Hardware settings saved.', {exact: false}).waitFor();
+    await page.getByText('Hardware settings saved', {exact: true}).waitFor();
     await page.getByRole('button', {name: 'Rescan'}).click();
     await page.getByText('Hardware scan updated.', {exact: false}).waitFor();
     assert.notEqual(await page.getByLabel('Evaluation GPU').inputValue(), '');
 
     await page.setViewportSize({width: 390, height: 844});
-    await page.goto('http://127.0.0.1:8000/games/1091500');
+    await page.goto(base + '/games/1091500');
     await page.getByRole('heading', {name: 'Requirements', exact: true}).waitFor();
     const width = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
     assert(width[0] <= width[1], 'Mobile viewport overflow');
     await page.getByRole('link', {name: 'Settings'}).click();
-    await page.getByText('Offline mode', {exact: true}).waitFor();
+    await page.getByText(/^(Offline mode|Online providers enabled)$/).waitFor();
     await page.getByRole('link', {name: 'Blender Open Data', exact: true}).waitFor();
+    await page.emulateMedia({reducedMotion: 'reduce'});
+    await page.getByRole('link', {name: 'Games', exact: true}).click();
+    await page.locator('#recent-games .tile-verdict').first().waitFor();
+    const bounds = await page.evaluate(() => ({
+      width: document.documentElement.scrollWidth, viewport: innerWidth,
+      glow: getComputedStyle(document.querySelector('.hero-glow')).display,
+      animations: document.getAnimations().filter(({playState}) => playState === 'running').length,
+    }));
+    assert.equal(bounds.width, bounds.viewport);
+    assert.equal(bounds.glow, 'none');
+    assert.equal(bounds.animations, 0);
+    await page.getByRole('button', {name: 'Remove Cyberpunk 2077 from recent searches'}).first().focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', {name: 'Undo'}).click();
+    await page.locator('#recent-games .tile-card').first().waitFor();
+    const field = page.getByRole('combobox');
+    await field.fill('https://store.steampowered.com/app/1091500/Cyberpunk_2077/');
+    assert.equal(await page.getByRole('button', {name: 'Check this game'}).count(), 1);
+    await field.press('Enter');
+    await page.waitForURL('**/games/1091500');
     assert.deepEqual(errors, []);
     console.log('Browser workflow verified at 1280px and 390px. Detected ' + (adapters - 1) + ' GPUs.');
   } finally {

@@ -61,7 +61,7 @@
   --delay-reasons: 660ms;
   --delay-fps: 600ms;
   --delay-fps-note: 1000ms;
-  --delay-pulse: 900ms;
+  --delay-pulse: calc(var(--dur-hero) - var(--dur-state));
   --dur-pulse: 320ms;
   --dur-tick: 400ms;
   --dur-caption: 160ms;
@@ -328,10 +328,6 @@ table { border-spacing: 0; width: 100%; }
 .requirements td { font-size: 14px; }
 .requirements .row-fail { background: color-mix(in srgb, var(--red) 4%, var(--panel)); }
 :is(.requirements, .fps-table) tr[id] { scroll-margin-block: 24px; outline-offset: -2px; }
-:is(.requirements, .fps-table) tr:target { animation: highlight-row 1.4s ease-out; }
-@keyframes highlight-row {
-  from { background-color: color-mix(in srgb, var(--accent) 22%, var(--panel)); }
-}
 .requirement-text, .cell-note { display: block; margin-top: 5px; }
 .cell-note { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .requirement-source { display: flex; flex-wrap: wrap; gap: 12px 24px; border-top: 1px solid var(--border); padding: 12px 24px 16px; }
@@ -492,7 +488,7 @@ details a { font-size: 13px; }
     transition: grid-template-rows var(--dur-disclosure) var(--ease-out), opacity var(--dur-disclosure) var(--ease-out),
       display var(--dur-disclosure) allow-discrete, content-visibility var(--dur-disclosure) allow-discrete;
   }
-  .motion-disclosure > *, details::details-content > * { min-height: 0; overflow: hidden; }
+  .motion-disclosure > *, details > :not(summary) { min-height: 0; overflow: hidden; }
   .motion-disclosure:not([hidden]), details[open]::details-content { grid-template-rows: 1fr; opacity: 1; }
   .motion-popover { transition: opacity var(--dur-state), transform var(--dur-state), display var(--dur-state) allow-discrete; }
   .motion-popover[hidden] { opacity: 0; transform: translateY(4px); }
@@ -506,7 +502,8 @@ details a { font-size: 13px; }
 nav { position: relative; isolation: isolate; }
 nav a { min-height: 44px; }
 .nav-pill { position: absolute; z-index: -1; inset: 0 auto 0 0; border-radius: 10px; background: var(--selected);
-  width: var(--nav-width, 0px); transform: translateX(var(--nav-x, 0px)); transition: transform var(--dur-nav) var(--ease-out); }
+  width: var(--nav-width, 0px); transform: translateX(var(--nav-x, 0px)); }
+.nav-animated .nav-pill { transition: transform var(--dur-nav) var(--ease-out); }
 .nav-ready a[aria-current]:not(:hover) { background: transparent; }
 .button, button { transition: transform var(--dur-hover) var(--ease-out); }
 .button:active, button:enabled:active { scale: .98; }
@@ -547,6 +544,7 @@ summary, .text-link, .back, .source-link, .compare-presets, #result-shortfalls a
   opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-hover); }
 .badge:is(:hover, :focus-visible) .badge-hint { opacity: 1; visibility: visible; }
 .number-visual { display: inline-grid; font-variant-numeric: tabular-nums; }
+.fps-number .number-visual, .preset-value .number-visual { min-width: 3ch; }
 .number-visual::before, .number-visual > span { grid-area: 1 / 1; }
 .number-visual::before { content: attr(data-final); visibility: hidden; }
 .toasts { position: fixed; inset: auto 20px 20px auto; z-index: 10; display: grid; gap: 8px; max-width: calc(100% - 32px); }
@@ -575,7 +573,8 @@ summary, .text-link, .back, .source-link, .compare-presets, #result-shortfalls a
 :is(.requirements, .fps-table) tr:target { animation: none; outline: 2px solid var(--accent); outline-offset: -2px; }
 .storage-meter { display: block; height: 5px; border-radius: 5px; background: var(--selected); margin-top: 8px; }
 .storage-meter > span { display: block; height: 100%; transform-origin: left; border-radius: inherit; background: var(--tone); }
-.fps-fill { transition: color var(--dur-state); }
+.fps-fill { position: relative; }
+.fps-fill-previous { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: var(--tone); }
 .fps-tick { background: var(--accent); }
 @media (prefers-reduced-motion: no-preference) {
   :is(.verdict-entrance, .verdict-return) :is(#game-heading, #game-backdrop) { animation: verdict-fade var(--dur-state) var(--ease-out) both; }
@@ -584,7 +583,7 @@ summary, .text-link, .back, .source-link, .compare-presets, #result-shortfalls a
   .verdict-entrance #result-title { animation: verdict-in var(--dur-state) var(--ease-out) var(--delay-title) both; }
   .verdict-entrance #result-description { animation: verdict-fade var(--dur-state) var(--ease-out) var(--delay-description) both; }
   .verdict-entrance #result-shortfalls { animation: verdict-fade var(--dur-state) var(--ease-out) var(--delay-reasons) both; }
-  .verdict-entrance .preset-note { animation: verdict-in var(--dur-state) var(--ease-out) var(--delay-fps-note) backwards; }
+  .preset-entrance { animation: verdict-in var(--dur-state) var(--ease-out) var(--delay-fps-note) backwards; }
   .verdict-entrance .checks { --pip-start: var(--delay-minimum); }
   .verdict-entrance .verdict:nth-child(2) .checks { --pip-start: var(--delay-recommended); }
   .verdict-entrance .checks span { position: relative; transform-origin: left center; background: transparent;
@@ -749,6 +748,56 @@ summary, .text-link, .back, .source-link, .compare-presets, #result-shortfalls a
 @keyframes source-shake { 30% { transform: translateX(6px); } 65% { transform: translateX(-4px); } }
 @media (prefers-reduced-motion: reduce) {
   [data-source-state="loading"] .source-progress::after { animation: none; opacity: .5; }
+}
+
+@view-transition { navigation: auto; }
+::view-transition-group(*), ::view-transition-old(root), ::view-transition-new(root) {
+  animation-duration: var(--dur-state);
+  animation-timing-function: var(--ease-out);
+}
+#game-backdrop { isolation: isolate; }
+body { overflow-x: clip; }
+@supports (width: 100dvw) { #game-backdrop { width: 100dvw; } }
+.poster-transfer :is(.tile-verdict-slot, .tile-glare) { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-name: none !important; transition-property: none !important; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none; }
+}
+
+.home-chart { min-height: clamp(235px, 22vw, 280px); }
+.popular-chart { min-height: 124px; }
+.home-chart .game-list-status:not(.visually-hidden):last-of-type { padding-bottom: 5px; }
+.evaluation-profile .section-heading { min-height: 44px; }
+.profile-grid > div { min-height: 86px; }
+.profile-grid > div:last-child { min-height: 96px; }
+#profile-skeleton .skeleton-stack { align-content: start; }
+#sources > div, #sources-skeleton > div { min-height: 108px; }
+#sources-skeleton > div { align-items: center; }
+.tile-verdict-placeholder:not(.near-tile)::after { animation: none; }
+.static-scan .skeleton::after { animation: none; }
+#explanation-info { min-height: 44px; min-width: 44px; }
+.segmented label { min-width: 52px; }
+.game-source > span { color: var(--text); padding: 3px 6px; border-radius: 6px; background: color-mix(in srgb, var(--bg) 88%, transparent); }
+.badge:has(.badge-hint) { min-height: 44px; align-content: center; }
+details > summary { list-style: none; display: flex; gap: 6px; align-items: center; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::before { content: ""; flex: none; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0;
+  transform: rotate(-45deg); transition: transform var(--dur-disclosure) var(--ease-out); }
+details[open] > summary::before { transform: rotate(45deg); }
+#fps-results summary { justify-content: end; }
+#fps-results details[open] summary { justify-content: start; }
+.home-chart:has(.game-list-status:not(.visually-hidden)):has(.release-groups[hidden]),
+.popular-chart:has(.game-list-status:not([hidden], .visually-hidden)) {
+  display: flex; flex-direction: column;
+}
+.home-chart:has(.release-groups[hidden]) .game-list-status:not(.visually-hidden),
+.popular-chart .game-list-status:not([hidden], .visually-hidden) {
+  display: grid; place-items: center; text-align: center; flex: 1; margin-top: 12px;
+  padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel);
+}
+@media (max-width: 640px) {
+  #monthly-releases-skeleton > :nth-child(n + 2), #popular-games-skeleton > :nth-child(n + 2) { display: none; }
+  #sources > div, #sources-skeleton > div { min-height: 132px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }

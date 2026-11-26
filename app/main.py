@@ -495,10 +495,12 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         recommendation = explanation.recommendation
         if recommendation and estimates[recommendation.resolution][recommendation.preset] is None:
             recommendation = None
+        updated_tiers = compatibility(game, profile, rankings) if accepted else None
         return {"summary": explanation.summary[:1000], "estimates": estimates,
                 "estimate_note": explanation.estimate_note[:600], "stale": stale,
                 "recommendation": recommendation.model_dump() if recommendation else None,
-                "tiers": compatibility(game, profile, rankings) if accepted else None, "accepted": accepted}
+                "tiers": updated_tiers, "accepted": accepted,
+                **({"verdictStatus": verdict_status(updated_tiers)} if updated_tiers else {})}
 
     return app
 

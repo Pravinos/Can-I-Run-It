@@ -187,6 +187,7 @@ function renderGameCards(list, games, description, artwork, remove) {
         revealOnScroll(item, index, artwork === "recent-art" ? "translateX(-8px)" : "translateY(12px)", "stagger-short");
       }
       whenVisible(card, () => {
+        slot.firstElementChild?.classList.add("near-tile");
         if (!verdictQueue.has(game.id)) verdictQueue.set(game.id, []);
         verdictQueue.get(game.id).push({slot, index});
         if (verdictFrame === undefined) verdictFrame = requestAnimationFrame(flushTileVerdicts);
@@ -372,10 +373,11 @@ function setupGameSearch() {
     if (entries[index]) input.setAttribute("aria-activedescendant", entries[index].id);
   }
 
-  function show(kind) {
+  function show(kind, message = "No match. Try the Steam link.") {
     results.hidden = kind !== "results";
     preview.hidden = kind !== "loading";
     empty.hidden = kind !== "empty";
+    if (!empty.hidden) empty.textContent = message;
     options.hidden = !kind;
     input.setAttribute("aria-expanded", String(Boolean(kind)));
     if (kind !== "results") setActive(-1);
@@ -427,7 +429,7 @@ function setupGameSearch() {
       report(status, matches.length ? matches.length + (matches.length === 1 ? " result" : " results") : "No match. Try the Steam link.");
     } catch (error) {
       if (error.name !== "AbortError") {
-        show(null);
+        show("empty", error.message);
         report(status, error.message, true);
       }
     } finally {
@@ -506,7 +508,7 @@ function setupGameSearch() {
     if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey &&
         !event.target.closest("input, textarea, select, [contenteditable]")) {
       event.preventDefault();
-      input.focus();
+    input.focus();
     }
   });
   document.addEventListener("visibilitychange", () => updateTyping());
@@ -531,9 +533,10 @@ async function home() {
     catalog.classList.toggle("fresh", isFresh(updated));
     motion(catalog.firstElementChild, [{transform: "scale(.85)"}, {transform: "scale(1.35)"}, {transform: "scale(1)"}], "dur-tick");
   }).catch(() => {});
+  const scanning = sessionOnce("home-hardware");
+  if (!scanning) byId("summary").classList.add("static-scan");
   try {
     const {profile, scannedAt} = await call("/api/pc");
-    const scanning = sessionOnce("home-hardware");
     const values = {GPU: profile.gpu?.name, CPU: profile.cpu?.trim().replace(/\s+\d+[- ]Core Processor$/i, ""), RAM: gib(profile.ram)};
     byId("summary").replaceChildren(...Object.entries(values).map(([label, value]) => {
       const chip = text("span", "", "chip");
@@ -600,11 +603,10 @@ async function myPc() {
   const inventorySkeleton = byId("inventory-skeleton");
   const formSkeleton = byId("hardware-form-skeleton");
   const submit = form.querySelector('[type="submit"]');
-  const saveLabel = submit.textContent;
+  const saveLabel = submit.textContent.trim();
   let saveTimer;
   let previousScan = new Map();
   let currentInventory;
-  let freeValue;
   let lastFree;
   let initialInventory = true;
   function setHardwareLoading(loading) {
@@ -668,9 +670,9 @@ async function myPc() {
   }
 
   function driveSummary(drive, animate = false) {
-    let entry = byId("active-drive-summary");
+    const entry = byId("active-drive-summary");
     const value = profileValue(drive?.id, drive?.media || (drive ? "Type unknown" : ""));
-    freeValue = text("small", drive?.free == null ? "Free space unavailable" : gib(drive.free) + " free");
+    const freeValue = text("small", drive?.free == null ? "Free space unavailable" : gib(drive.free) + " free");
     if (drive) value.append(freeValue);
     if (entry) entry.lastElementChild.replaceChildren(value);
     else definition(activeProfile, "Install drive", value).id = "active-drive-summary";
@@ -768,11 +770,13 @@ async function myPc() {
     const focused = document.activeElement;
     setHardwareLoading(true);
     clearTimeout(saveTimer);
+    delete submit.dataset.saved;
     busyButton(submit, "Saving…");
     try {
       const data = await call("/api/pc", {method: "PUT", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({gpu_id: gpu.value || null, drive_id: drives.querySelector(":checked")?.value || null,
           cpu_override: reset ? "" : cpuOverride.value, gpu_override: reset ? "" : gpuOverride.value})});
+      notifyDataChange();
       report(status, render(data));
       toast(reset ? "Overrides reset" : "Hardware settings saved");
       if (!reset) {
@@ -809,6 +813,7 @@ async function myPc() {
         force && !reducedMotion.matches ? after("dur-scan-min") : undefined,
       ]);
       if (result.status === "rejected") throw result.reason;
+      if (force) notifyDataChange();
       const notice = render(result.value, force);
       report(status, [force ? "Hardware scan updated." : "", notice].filter(Boolean).join(" "));
     } catch (error) {
@@ -1064,7 +1069,11 @@ function renderFps(rows, resolution, {initial = false, fullReveal = false, headl
     const fps = fpsValue(result);
     const valid = Number.isFinite(fps);
     const previous = number.fps;
-    const previousScale = fill.dataset.scale || 0;
+    const previousGrowth = fill.growth;
+    const previousTone = track.hidden ? null : track.classList[1];
+    const previousScale = previousGrowth?.playState === "running"
+      ? new DOMMatrixReadOnly(getComputedStyle(fill).transform).a : fill.dataset.scale || 0;
+    previousGrowth?.cancel();
     const fraction = valid ? Math.max(0, fps / scale) : 0;
     number.fps = valid ? result.range || fps : undefined;
     number.removeAttribute("aria-label");
@@ -1072,6 +1081,7 @@ function renderFps(rows, resolution, {initial = false, fullReveal = false, headl
     if (result.cap) number.append(text("small", "Model cap"));
     track.hidden = !valid;
     track.className = "fps-track " + (fps >= 60 ? "pass" : fps >= 30 ? "unknown" : "fail");
+    const nextTone = track.classList[1];
     fill.style.transform = "scaleX(" + fraction + ")";
     fill.dataset.scale = fraction;
     tick.style.left = (60 / scale) * 100 + "%";
@@ -1088,10 +1098,16 @@ function renderFps(rows, resolution, {initial = false, fullReveal = false, headl
       number.replaceChildren(numberValue);
       if (result.cap) number.append(text("small", "Model cap"));
       animateNumber(numberValue, result.range || fps, {previous, delay, duration, format: formatFps});
-      const growth = motion(fill, [{transform: "scaleX(" + previousScale + ")"}, {transform: fill.style.transform}],
+      const growth = fill.growth = motion(fill, [{transform: "scaleX(" + previousScale + ")"}, {transform: fill.style.transform}],
         duration, {delay, fill: "backwards"});
+      if (previousTone && nextTone !== previousTone && !initial && !reducedMotion.matches) {
+        const previousFill = text("span", "", "fps-fill-previous " + previousTone);
+        fill.replaceChildren(previousFill);
+        const fade = motion(previousFill, [{opacity: 1}, {opacity: 0}], "dur-state");
+        if (fade) fade.finished.then(() => previousFill.remove(), () => previousFill.remove());
+        else previousFill.remove();
+      }
       if (fps >= 60) growth?.finished.then(() => {
-        tick.classList.remove("tick-flash");
         motion(tick, [{opacity: 0}, {opacity: 1}, {opacity: 0}], "dur-tick");
       }, () => {});
     });
@@ -1127,7 +1143,7 @@ function renderFps(rows, resolution, {initial = false, fullReveal = false, headl
   value.append(digits, text("span", " FPS", "preset-unit"));
   const metadata = [BADGES[headline.status][1], resolution, headline.preset];
   if (headline.cap) metadata.push("Model cap");
-  highlight.replaceChildren(value, text("p", metadata.join(" · "), "preset-note"));
+  highlight.replaceChildren(value, text("p", metadata.join(" · "), fullReveal ? "preset-note preset-entrance" : "preset-note"));
   if (initial && !fullReveal) digits.textContent = formatFps(next);
   else animateNumber(digits, next, {previous, format: formatFps, duration: initial ? "dur-number" : "dur-number-update",
     delay: fullReveal ? motionTime("delay-fps") : 0});
@@ -1228,6 +1244,7 @@ async function gamePage(key) {
   let sequence = 0;
   let fpsRequest;
   let displayedResolution;
+  let baseResult;
   const resolution = byId("resolution");
   const fpsPanel = byId("fps-panel");
   const fpsResults = byId("fps-results");
@@ -1249,9 +1266,11 @@ async function gamePage(key) {
     fpsResults.setAttribute("aria-busy", "true");
     report(fpsStatus, "Loading " + selected + "…" + (displayedResolution ? " Showing " + displayedResolution + "." : ""));
     try {
-      const rows = await call(gameApi(key, "fps") + "?resolution=" + encodeURIComponent(selected), {signal: fpsRequest.signal});
+      const original = selected === "1080p" && baseResult;
+      const rows = original ? original.fpsRows : await call(gameApi(key, "fps") + "?resolution=" +
+        encodeURIComponent(selected), {signal: fpsRequest.signal});
       if (captured === sequence) {
-        renderFps(rows, selected);
+        renderFps(rows, selected, original ? {headline: original.headlineFps} : {});
         displayedResolution = hasFps(rows) ? selected : null;
         report(fpsStatus, selected + " · By graphics preset");
         orderPerformancePanels(hasFps(rows));
@@ -1273,10 +1292,18 @@ async function gamePage(key) {
   }
   try {
     const data = await call(gameApi(key, "result"));
+    baseResult = data;
     rememberGame(data.game);
     byId("game-title").textContent = data.game.name;
     const artwork = steamArtwork(data.game, "game-heading-art");
-    if (artwork) byId("game-backdrop").append(artwork);
+    if (artwork) {
+      const backdrop = byId("game-backdrop");
+      const clearPreview = () => {
+        if (!backdrop.style.viewTransitionName) backdrop.querySelector(".transition-art")?.remove();
+      };
+      artwork.addEventListener("load", clearPreview);
+      backdrop.append(artwork);
+    }
     document.title = data.game.name + " · Can I Run It?";
     const publisher = link(data.game.source, data.game.url);
     publisher.className = "source-link";
@@ -1316,7 +1343,7 @@ async function gamePage(key) {
         renderExplanation(output, result);
         status.classList.add("visually-hidden");
         report(status, "AI performance estimates ready.");
-        if (result.tiers) renderCompatibility(data, result.tiers);
+        if (result.tiers) renderCompatibility({...data, status: result.verdictStatus}, result.tiers);
       } catch (error) {
         output.hidden = true;
         status.classList.remove("visually-hidden");
@@ -1349,6 +1376,8 @@ async function settingsPage() {
     rankings: "Online hardware scores", cpu_reference: "Offline CPU scores"};
   const entries = new Map();
   const active = new Set();
+  const dateTime = new Intl.DateTimeFormat("en-GB", {day: "numeric", month: "short", year: "numeric",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
 
   function updateSource(key, entry, state) {
     let row = entries.get(key);
@@ -1372,7 +1401,7 @@ async function settingsPage() {
     row.group.dataset.sourceTone = tone;
     row.stateLabel.textContent = {fail: "Refresh failed", pass: "Fresh", unknown: updated ? "Stale" : "Update time unavailable", neutral: "Bundled"}[tone];
     const version = [entry.data?.version, entry.data?.games ? entry.data.games.toLocaleString() + " titles" : null].filter(Boolean);
-    version.push(state === "done" ? "Updated just now" : updated ? "Updated " + stamp(updated) : "Update time unavailable");
+    version.push(state === "done" ? "Updated just now" : updated ? "Updated " + dateTime.format(updated * 1000) : "Update time unavailable");
     row.timestamp.textContent = version.join(" · ");
     row.outcome.replaceChildren();
     if (state === "done") {
@@ -1407,6 +1436,7 @@ async function settingsPage() {
         if (!result[key]?.ok) throw new Error("Refresh failed");
         const {sources} = await call("/api/settings");
         updateSource(key, sources[key], "done");
+        notifyDataChange();
         return true;
       } catch {
         updateSource(key, row.entry, "failed");

@@ -30,9 +30,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>{{ 'My PC · ' if page == '/my-pc' else 'Settings · ' if page == '/settings' else '' }}Can I Run It?</title>
+  <link rel="preload" href="/static/fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/fonts/space-mono.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/styles.css">
-  <script src="/static/motion.js" defer></script>
-  <script src="/static/app.js" defer></script>
+  <script src="/static/navigation.js"></script>
+  <script src="/static/motion.js" defer{% if page == '/' %} blocking="render"{% endif %}></script>
+  <script src="/static/app.js" defer{% if page == '/' %} blocking="render"{% endif %}></script>
 </head>
 <body data-game="{{ game_key }}" data-page="{{ page }}"{% if offline %} data-offline{% endif %}>
   <a class="skip" href="#main">Skip to content</a>
@@ -54,7 +57,8 @@
         <span class="hero-glow" aria-hidden="true"></span>
         <span class="hero-dots" aria-hidden="true"></span>
         <p class="eyebrow">Self-hosted · Runs on your hardware</p>
-        <h1>{% for word in ['Can', 'your', 'PC', 'run', 'it?'] %}<span class="hero-word"><span>{{ word }}</span></span>{{ ' ' if not loop.last }}{% endfor %}</h1>
+        {% set hero_title = 'Can your PC run it?' %}
+        <h1 aria-label="{{ hero_title }}">{% for word in hero_title.split() %}<span class="hero-word" aria-hidden="true"><span>{{ word }}</span></span>{{ ' ' if not loop.last }}{% endfor %}</h1>
         <p class="intro">Check game requirements and see the FPS you can expect on your PC.</p>
         <form class="search" id="search-form" role="search">
           <label class="visually-hidden" for="game-search">Game title or Steam link</label>
@@ -100,13 +104,13 @@
           <ul class="game-card-grid" aria-label="More recent searches" hidden></ul>
         </div>
       </section>
-      <section aria-labelledby="monthly-releases-heading">
+      <section class="home-chart" aria-labelledby="monthly-releases-heading">
         <h2 id="monthly-releases-heading">Top new releases on Steam</h2>
         <p class="game-list-status visually-hidden" id="monthly-releases-status" role="status">Loading Steam’s monthly chart…</p>
-        {{ chart_skeleton('monthly-releases-skeleton', not offline) }}
+        {{ chart_skeleton('monthly-releases-skeleton', true) }}
         <div id="monthly-releases" class="release-groups" hidden></div>
       </section>
-      <section aria-labelledby="popular-games-heading">
+      <section class="home-chart popular-chart" aria-labelledby="popular-games-heading">
         <h2 id="popular-games-heading">Most played on Steam</h2>
         <p class="game-list-status visually-hidden" id="popular-games-status" role="status">Loading Steam recommendations…</p>
         {{ chart_skeleton('popular-games-skeleton') }}

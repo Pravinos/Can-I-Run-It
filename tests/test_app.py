@@ -40,7 +40,7 @@ def use_gpu(web):
 def test_offline_search_permissions_and_hardware(tmp_path):
     with client(tmp_path, offline=True) as web:
         page = web.get("/")
-        assert page.status_code == 200 and "Can your PC run it?" in page.text
+        assert page.status_code == 200 and '<h1 aria-label="Can your PC run it?">' in page.text
         assert web.get("/", headers={"host": "other.example"}).status_code == 400
         assert web.get("/api/pc", headers={"origin": "https://other.example"}).status_code == 403
         assert web.post("/api/pc/rescan", headers={"origin": "null"}).status_code == 403
@@ -65,6 +65,28 @@ def test_offline_search_permissions_and_hardware(tmp_path):
         assert [row["status"] for row in rows] == ["estimated"] * 4
         assert rows[2]["source"] == "PCGameBenchmarks"
         assert web.get(path + "/fps?resolution=1440p").json()[2]["fps"] < rows[2]["fps"]
+
+
+def test_tile_verdict_matches_game_and_tracks_hardware(tmp_path):
+    with client(tmp_path, offline=True) as web:
+        use_gpu(web)
+        path = f"/api/games/{CYBERPUNK}/result"
+        game = web.get(path).json()
+        response = web.post("/api/verdicts", json={"appIds": [CYBERPUNK, "missing", CYBERPUNK]})
+        assert response.status_code == 200
+        batch = response.json()
+        tile, missing = batch["results"]
+        headline = game["headlineFps"]
+        assert tile == {"appId": CYBERPUNK, "status": game["status"], "fps": headline.get("range") or headline["fps"],
+                        "fpsSource": headline["status"], "preset": headline["preset"].lower(), "resolution": "1080p"}
+        assert missing["status"] == "unknown" and missing["fps"] is None
+        assert web.post("/api/verdicts", json={"appIds": [CYBERPUNK] * 21}).status_code == 422
+        assert web.put("/api/pc", json={"gpu_id": "igpu", "drive_id": "D:"}).status_code == 200
+        changed = web.post("/api/verdicts", json={"appIds": [CYBERPUNK]}).json()
+        assert changed["profileHash"] != batch["profileHash"]
+        current = web.get(path).json()["headlineFps"]
+        assert changed["results"][0]["fps"] == (current.get("range") or current["fps"])
+        assert changed["results"][0]["fps"] != tile["fps"]
 
 
 def test_steam_lookup_parse_and_stale_cache(tmp_path):

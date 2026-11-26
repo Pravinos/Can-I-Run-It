@@ -14,6 +14,7 @@ function motion(node, frames, duration, options = {}) {
 document.addEventListener("visibilitychange", () => {
   document.documentElement.classList.toggle("tab-hidden", document.hidden);
 });
+document.documentElement.classList.toggle("tab-hidden", document.hidden);
 
 const visibilityTasks = new WeakMap();
 const observers = new Map();
@@ -51,6 +52,7 @@ function sessionOnce(key) {
 }
 
 function animateNumber(node, value, {previous, duration = "dur-number", delay = 0, format = String} = {}) {
+  activeNumbers.get(node)?.();
   const final = format(value);
   node.setAttribute("aria-label", final);
   const accessible = document.createElement("span");
@@ -58,13 +60,13 @@ function animateNumber(node, value, {previous, duration = "dur-number", delay = 
   accessible.textContent = final;
   const visual = document.createElement("span");
   visual.className = "number-visual";
-  visual.dataset.final = final;
+  const earlier = previous === undefined ? "" : format(previous);
+  visual.dataset.final = earlier.length > final.length ? earlier : final;
   visual.setAttribute("aria-hidden", "true");
   const digits = document.createElement("span");
   digits.textContent = final;
   visual.append(digits);
   node.replaceChildren(accessible, visual);
-  activeNumbers.get(node)?.();
   if (reducedMotion.matches || document.hidden) return;
   const from = Array.isArray(previous) ? previous : (value instanceof Array ? value.map(() => previous ?? 0) : previous ?? 0);
   const start = performance.now() + delay;
@@ -80,9 +82,10 @@ function animateNumber(node, value, {previous, duration = "dur-number", delay = 
     const progress = Math.min(1, Math.max(0, (now - start) / total));
     const ease = 1 - (1 - progress) ** 3;
     const interpolate = (end, begin) => Math.round(begin + (end - begin) * ease);
-    digits.textContent = format(Array.isArray(value)
+    const next = format(Array.isArray(value)
       ? value.map((end, index) => interpolate(end, from[index] ?? 0))
       : interpolate(value, Array.isArray(from) ? from[0] : from));
+    if (digits.textContent !== next) digits.textContent = next;
     if (progress < 1) frame = requestAnimationFrame(draw);
     else finish();
   }
@@ -150,7 +153,7 @@ function toast(message, {error = false, action, run, duration = "dur-toast"} = {
   close.addEventListener("click", dismiss);
   item.append(close);
   const schedule = () => {
-    if (error || item.matches(":hover, :focus-within")) return;
+    if (error || timer !== undefined || !item.isConnected || item.inert || item.matches(":hover, :focus-within")) return;
     started = performance.now();
     timer = setTimeout(dismiss, Math.max(0, remaining));
   };
@@ -191,9 +194,24 @@ function placeNav(tab) {
   nav.classList.add("nav-ready");
 }
 placeNav(currentTab);
+requestAnimationFrame(() => requestAnimationFrame(() => nav.classList.add("nav-animated")));
 if ("ResizeObserver" in window) new ResizeObserver(() => placeNav(currentTab)).observe(nav);
+window.addEventListener("pageshow", () => placeNav(currentTab));
 nav.addEventListener("click", (event) => {
   if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   const tab = event.target.closest("a");
   if (tab) placeNav(tab);
+});
+
+const dataChangeKey = "canirunit.dataChanged";
+function dataChange() {
+  try { return localStorage.getItem(dataChangeKey); } catch { return null; }
+}
+function notifyDataChange() {
+  try { localStorage.setItem(dataChangeKey, String(Date.now())); } catch { /* A new navigation still fetches new data. */ }
+}
+const loadedDataVersion = dataChange();
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted && (document.body.dataset.page === "/" || document.body.dataset.game) &&
+      loadedDataVersion !== dataChange()) location.reload();
 });
