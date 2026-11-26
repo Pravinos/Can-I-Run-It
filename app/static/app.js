@@ -586,6 +586,7 @@ async function myPc() {
   const setScanState = (state, value) => {
     scanState.className = "badge " + state;
     scanState.textContent = value;
+    if (state === "pass") scanState.prepend(icon("check"));
   };
   const gpu = byId("gpu-select");
   const drives = byId("drive-options");
@@ -598,6 +599,14 @@ async function myPc() {
   const inventoryList = byId("inventory");
   const inventorySkeleton = byId("inventory-skeleton");
   const formSkeleton = byId("hardware-form-skeleton");
+  const submit = form.querySelector('[type="submit"]');
+  const saveLabel = submit.textContent;
+  let saveTimer;
+  let previousScan = new Map();
+  let currentInventory;
+  let freeValue;
+  let lastFree;
+  let initialInventory = true;
   function setHardwareLoading(loading) {
     profileSkeleton.hidden = !loading || !activeProfile.hidden;
     inventorySkeleton.hidden = !loading || !inventoryList.hidden;
@@ -606,7 +615,7 @@ async function myPc() {
     rescan.disabled = loading;
     for (const control of form.querySelectorAll("button, input, select")) control.disabled = loading;
   }
-  function spec(label, iconName, value, note, merged, selected = false) {
+  function spec(label, iconName, value, note, merged, selected = false, key = iconName) {
     const card = text("div", "", "panel spec-card");
     const pictogram = text("span", "", "hardware-icon");
     pictogram.append(icon(iconName));
@@ -614,13 +623,16 @@ async function myPc() {
     const description = text("dd", value || "Unavailable");
     if (note) description.append(text("span", note, "cell-note"));
     if (merged > 1) {
-      const diagnostics = text("details", "", "hardware-details");
-      diagnostics.append(text("summary", "Detection details"), text("p", merged + " entries merged from the hardware scan."));
+      description.append(text("span", merged + " identical entries merged", "badge neutral"));
+      const diagnostics = details("Detection details", merged + " entries merged from the hardware scan.");
+      diagnostics.className = "hardware-details";
       description.append(diagnostics);
     }
     const term = text("dt", label);
     if (selected) term.append(badge("neutral", "In use", false));
     card.classList.toggle("secondary-spec", ["cpu", "gpu"].includes(iconName));
+    card.dataset.component = key;
+    card.dataset.value = JSON.stringify([value, note, merged]);
     spotlight(card);
     content.append(term, description);
     card.append(pictogram, content);
@@ -633,8 +645,47 @@ async function myPc() {
     if (note) content.append(text("small", note));
     return content;
   }
-  function render(data) {
+  function overrideState() {
+    if (!currentInventory) return;
+    const adapter = currentInventory.gpus.find(({id}) => id === gpu.value) || currentInventory.gpus[0];
+    for (const [input, detected] of [[cpuOverride, currentInventory.cpu], [gpuOverride, adapter?.name]]) {
+      const label = input.parentElement.firstElementChild;
+      const differs = input.value.trim() && input.value.trim().toLowerCase() !== detected?.trim().toLowerCase();
+      const present = label.querySelector(".override-chip");
+      if (differs && !present) {
+        const chip = text("span", "Override active", "badge neutral override-chip");
+        label.append(chip);
+        motion(chip, [{opacity: 0, transform: "scale(.9)"}, {opacity: 1, transform: "scale(1)"}],
+          "dur-nav", {easing: motionToken("ease-pop")});
+      } else if (!differs && present && !present.dataset.exiting) {
+        const exit = motion(present, [{opacity: 1}, {opacity: 0}], "dur-state");
+        if (exit) {
+          present.dataset.exiting = "";
+          exit.finished.then(() => { present.remove(); overrideState(); }, () => {});
+        } else present.remove();
+      }
+    }
+  }
+
+  function driveSummary(drive, animate = false) {
+    let entry = byId("active-drive-summary");
+    const value = profileValue(drive?.id, drive?.media || (drive ? "Type unknown" : ""));
+    freeValue = text("small", drive?.free == null ? "Free space unavailable" : gib(drive.free) + " free");
+    if (drive) value.append(freeValue);
+    if (entry) entry.lastElementChild.replaceChildren(value);
+    else definition(activeProfile, "Install drive", value).id = "active-drive-summary";
+    if (animate && drive?.free != null) {
+      animateNumber(freeValue, Math.round(drive.free / 1024 ** 3 * 10), {
+        previous: lastFree, duration: "dur-number-update",
+        format: (tenths) => (tenths / 10).toLocaleString() + " GB free",
+      });
+    }
+    lastFree = drive?.free == null ? undefined : Math.round(drive.free / 1024 ** 3 * 10);
+  }
+
+  function render(data, rescanned = false) {
     const {inventory, settings, profile} = data;
+    currentInventory = inventory;
     const hadProfile = !activeProfile.hidden;
     const duplicates = new Map();
     const adapters = inventory.gpus.map((adapter) => {
@@ -646,24 +697,38 @@ async function myPc() {
     const adapter = adapters.find(({id}) => id === profile.gpu?.id);
     const gpuName = settings.gpu_override ? profile.gpu?.name : adapter?.label ?? profile.gpu?.name;
     const gpuMarker = settings.gpu_override ? "Override" : {automatic: "Automatic", manual: "Manual"}[profile.gpu_selection];
-    const drive = profile.drive;
     activeProfile.replaceChildren();
     definition(activeProfile, "Graphics", profileValue(gpuName, gpuMarker));
     definition(activeProfile, "Processor", profileValue(profile.cpu, settings.cpu_override ? "Override" : ""));
-    definition(activeProfile, "Install drive", profileValue(drive?.id, drive?.media || (drive ? "Type unknown" : ""),
-      drive && (drive.free == null ? "Free space unavailable" : gib(drive.free) + " free")));
+    driveSummary(profile.drive);
     activeProfile.hidden = false;
     if (hadProfile) revealUpdate(activeProfile);
     byId("profile-unavailable").hidden = true;
     byId("edit-hardware").hidden = false;
     inventoryList.replaceChildren(
       spec("Processor", "cpu", inventory.cpu?.trim(), null, null, Boolean(inventory.cpu && !settings.cpu_override)),
-      adapters.length ? spec("Graphics adapter", "gpu", adapters[0].label, "Dedicated VRAM · " + gib(adapters[0].vram), adapters[0].merged_count, !settings.gpu_override && adapters[0].id === adapter?.id) : spec("Graphics adapter", "gpu"),
+      adapters.length ? spec("Graphics adapter", "gpu", adapters[0].label, "Dedicated VRAM · " + gib(adapters[0].vram), adapters[0].merged_count, !settings.gpu_override && adapters[0].id === adapter?.id, adapters[0].id) : spec("Graphics adapter", "gpu"),
       spec("Installed RAM", "ram", gib(inventory.ram)),
       spec("Operating system", "os", inventory.os, [inventory.arch, inventory.build && "Build " + inventory.build].filter(Boolean).join(" · ")),
-      ...adapters.slice(1).map((adapter) => spec("Graphics adapter", "gpu", adapter.label, "Dedicated VRAM · " + gib(adapter.vram), adapter.merged_count, !settings.gpu_override && adapter.id === profile.gpu?.id)),
+      ...adapters.slice(1).map((adapter) => spec("Graphics adapter", "gpu", adapter.label, "Dedicated VRAM · " + gib(adapter.vram), adapter.merged_count, !settings.gpu_override && adapter.id === profile.gpu?.id, adapter.id)),
     );
     inventoryList.hidden = false;
+    const nextScan = new Map();
+    [...inventoryList.children].forEach((card, index) => {
+      const {component, value} = card.dataset;
+      nextScan.set(component, value);
+      if (initialInventory) revealOnScroll(card, index);
+      if (!rescanned) return;
+      card.style.setProperty("--i", Math.min(index, 5));
+      card.classList.add("scan-sweep");
+      if (previousScan.get(component) !== value) {
+        card.classList.add("scan-changed");
+        const changed = text("span", "Changed", "badge neutral");
+        card.querySelector("dt").append(changed);
+        setTimeout(() => changed.remove(), motionTime("dur-changed"));
+      }
+    });
+    previousScan = nextScan;
     drives.replaceChildren(...inventory.drives.map((item) => {
       const free = profile.drive?.id === item.id ? profile.drive.free : item.free;
       const label = text("label", "", "drive-option");
@@ -674,7 +739,16 @@ async function myPc() {
       input.checked = profile.drive?.id === item.id;
       const content = text("span");
       content.append(text("strong", item.id), text("small", free == null ? "Free space unavailable" : gib(free) + " free", "cell-note"));
-      label.append(input, content, badge(item.media === "SSD" ? "pass" : "missing", item.media || "Type unknown", false));
+      if (item.total > 0 && free != null) {
+        const meter = text("span", "", "storage-meter neutral");
+        const fill = text("span");
+        fill.style.transform = "scaleX(" + Math.max(0, Math.min(1, (item.total - free) / item.total)) + ")";
+        meter.setAttribute("aria-hidden", "true");
+        meter.append(fill);
+        content.append(meter);
+        if (initialInventory) whenVisible(label, () => motion(fill, [{transform: "scaleX(0)"}, {transform: fill.style.transform}], "dur-number-update"));
+      }
+      label.append(input, text("span", "", "drive-radio"), content, badge("neutral", item.media || "Type unknown", false));
       return label;
     }));
     if (!inventory.drives.length) drives.append(text("p", "No install drives detected.", "status-message"));
@@ -682,46 +756,68 @@ async function myPc() {
     gpu.value = profile.gpu_selection === "manual" ? profile.gpu.id : "";
     cpuOverride.value = settings.cpu_override || "";
     gpuOverride.value = settings.gpu_override || "";
+    overrideState();
+    initialInventory = false;
     form.hidden = false;
     const incomplete = !inventory.cpu || !inventory.ram || !inventory.os || !adapters.length || !inventory.drives.length;
     setScanState(incomplete ? "unknown" : "pass", incomplete ? "Partial scan" : "Scan complete");
+    if (rescanned) scanState.classList.add("scan-finished");
     return incomplete && inventory.errors.length ? "Some scan details were unavailable." : "";
   }
   async function save(reset = false) {
     const focused = document.activeElement;
     setHardwareLoading(true);
-    report(saveStatus, reset ? "Resetting overrides…" : "Saving hardware…");
+    clearTimeout(saveTimer);
+    busyButton(submit, "Saving…");
     try {
       const data = await call("/api/pc", {method: "PUT", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({gpu_id: gpu.value || null, drive_id: drives.querySelector(":checked")?.value || null,
           cpu_override: reset ? "" : cpuOverride.value, gpu_override: reset ? "" : gpuOverride.value})});
       report(status, render(data));
-      report(saveStatus, reset ? "Overrides reset." : "Hardware settings saved.");
+      toast(reset ? "Overrides reset" : "Hardware settings saved");
+      if (!reset) {
+        submit.dataset.saved = "";
+        saveTimer = setTimeout(() => delete submit.dataset.saved, motionTime("dur-saved"));
+      }
     } catch (error) {
-      report(saveStatus, error.message, true);
+      toast(error.message, {error: true});
     } finally {
+      busyButton(submit);
       setHardwareLoading(false);
       if (form.contains(focused) && document.activeElement === document.body) focused.focus();
     }
   }
+  submit.replaceChildren(text("span", saveLabel), text("span", "✓ Saved", "save-done"));
+  submit.lastElementChild.setAttribute("aria-hidden", "true");
   form.addEventListener("submit", (event) => { event.preventDefault(); save(); });
   byId("reset").addEventListener("click", () => save(true));
+  form.addEventListener("input", overrideState);
+  drives.addEventListener("change", (event) => {
+    const selected = currentInventory?.drives.find(({id}) => id === event.target.value);
+    if (selected) driveSummary(selected, true);
+  });
   async function scan(force) {
     const focused = document.activeElement;
-    rescan.toggleAttribute("data-working", force);
+    busyButton(rescan, force ? "Scanning…" : null);
     setScanState("neutral", "Scanning…");
     report(status, "");
     report(saveStatus, "");
     setHardwareLoading(true);
     try {
-      const notice = render(await call(force ? "/api/pc/rescan" : "/api/pc", {method: force ? "POST" : "GET"}));
+      const [result] = await Promise.allSettled([
+        call(force ? "/api/pc/rescan" : "/api/pc", {method: force ? "POST" : "GET"}),
+        force && !reducedMotion.matches ? after("dur-scan-min") : undefined,
+      ]);
+      if (result.status === "rejected") throw result.reason;
+      const notice = render(result.value, force);
       report(status, [force ? "Hardware scan updated." : "", notice].filter(Boolean).join(" "));
     } catch (error) {
       setScanState("fail", "Scan failed");
       byId("profile-unavailable").hidden = !activeProfile.hidden;
       report(status, error.message, true);
+      if (force) toast(error.message, {error: true, action: "Retry", run: () => scan(true)});
     } finally {
-      rescan.removeAttribute("data-working");
+      busyButton(rescan);
       setHardwareLoading(false);
       if (focused === rescan && document.activeElement === document.body) rescan.focus();
     }
@@ -1249,65 +1345,111 @@ async function settingsPage() {
   const urls = {catalog: "https://huggingface.co/datasets/pcgamebenchmarks/pc-game-system-requirements-fps",
     benchmarks: "https://opengpubenchmarks.com/license/", rankings: "https://fpshq.com/en/data/",
     cpu_reference: "https://opendata.blender.org/download/"};
-  function setSettingsLoading(loading) {
-    for (const panel of [sources, services]) {
-      byId(panel.id + "-skeleton").hidden = !loading || !panel.hidden;
-      panel.setAttribute("aria-busy", String(loading));
-      panel.hidden = !panel.hasChildNodes();
+  const labels = {catalog: "Game catalog", benchmarks: "FPS benchmarks",
+    rankings: "Online hardware scores", cpu_reference: "Offline CPU scores"};
+  const entries = new Map();
+  const active = new Set();
+
+  function updateSource(key, entry, state) {
+    let row = entries.get(key);
+    if (!row) {
+      const info = text("div", "", "source-info");
+      const stateLabel = text("span", "", "visually-hidden");
+      const title = text("div", "", "source-title");
+      title.append(text("span", "", "status-dot"), link(names[key], urls[key]), stateLabel);
+      const timestamp = text("p", "", "cell-note source-time");
+      const progress = text("span", "", "source-progress");
+      progress.setAttribute("aria-hidden", "true");
+      const outcome = text("div", "", "source-outcome");
+      info.append(title, timestamp, progress, outcome);
+      const group = definition(sources, labels[key], info);
+      row = {group, timestamp, stateLabel, outcome};
+      entries.set(key, row);
     }
-  }
-  async function load() {
-    const result = await call("/api/settings");
-    sources.replaceChildren();
-    for (const [key, name] of Object.entries(names)) {
-      const entry = result.sources[key];
-      const info = text("span");
-      info.append(link(name, urls[key]));
-      if (entry.data) {
-        const version = [entry.data.version, entry.data.games ? entry.data.games + " titles" : null,
-          entry.updated ? "Updated " + stamp(entry.updated) : entry.data.generated_at?.split("T")[0]].filter(Boolean);
-        info.append(text("span", version.join(" · "), "cell-note"));
-      } else info.append(text("span", "No saved snapshot", "cell-note"));
-      definition(sources, {catalog: "Game catalog", benchmarks: "FPS benchmarks",
-        rankings: "Online hardware scores", cpu_reference: "Offline CPU scores"}[key], info);
+    const updated = entry.updated || (entry.data?.generated_at ? Date.parse(entry.data.generated_at) / 1000 : null);
+    const tone = state === "failed" ? "fail" : isFresh(updated) ? "pass" : key === "cpu_reference" ? "neutral" : "unknown";
+    row.group.dataset.sourceState = state || "";
+    row.group.dataset.sourceTone = tone;
+    row.stateLabel.textContent = {fail: "Refresh failed", pass: "Fresh", unknown: updated ? "Stale" : "Update time unavailable", neutral: "Bundled"}[tone];
+    const version = [entry.data?.version, entry.data?.games ? entry.data.games.toLocaleString() + " titles" : null].filter(Boolean);
+    version.push(state === "done" ? "Updated just now" : updated ? "Updated " + stamp(updated) : "Update time unavailable");
+    row.timestamp.textContent = version.join(" · ");
+    row.outcome.replaceChildren();
+    if (state === "done") {
+      const check = text("span", "", "source-check");
+      check.append(icon("check"), text("span", "Updated", "visually-hidden"));
+      row.outcome.append(check);
+      revealUpdate(row.timestamp);
     }
-    services.replaceChildren();
-    definition(services, "Groq", result.groq ? "Configured" : "Optional · set GROQ_API_KEY before launch");
-    definition(services, "Network", result.offline ? "Offline mode" : "Online providers enabled");
+    if (state === "failed") {
+      row.outcome.append(text("span", "Refresh failed. Last available data was kept.", "cell-note error"));
+      const retry = text("button", "Retry", "source-retry");
+      retry.type = "button";
+      retry.addEventListener("click", () => refresh([key]));
+      row.outcome.append(retry);
+    }
+    row.entry = entry;
+    return row;
   }
-  button.addEventListener("click", async () => {
-    const focused = document.activeElement === button;
+
+  async function refresh(keys) {
+    const next = keys.filter((key) => !active.has(key));
+    if (!next.length) return;
+    const focused = document.activeElement;
+    busyButton(button, "Refreshing…");
     button.disabled = true;
-    button.setAttribute("data-working", "");
-    setSettingsLoading(true);
-    report(status, "Refreshing data…");
-    try {
-      const results = await call("/api/settings/refresh", {method: "POST"});
-      await load();
-      revealUpdate(sources);
-      revealUpdate(services);
-      report(status, Object.entries(results).map(([key, value]) => names[key] + " — " + (value.ok ? "updated." : value.message)).join(" "));
-    } catch (error) {
-      report(status, error.message, true);
-    } finally {
-      setSettingsLoading(false);
-      button.removeAttribute("data-working");
+    const outcomes = await Promise.all(next.map(async (key) => {
+      active.add(key);
+      const row = entries.get(key);
+      updateSource(key, row.entry, "loading");
+      try {
+        const result = await call("/api/settings/refresh?source=" + key, {method: "POST"});
+        if (!result[key]?.ok) throw new Error("Refresh failed");
+        const {sources} = await call("/api/settings");
+        updateSource(key, sources[key], "done");
+        return true;
+      } catch {
+        updateSource(key, row.entry, "failed");
+        return false;
+      } finally {
+        active.delete(key);
+      }
+    }));
+    if (!active.size) {
+      busyButton(button);
       button.disabled = false;
-      if (focused && document.activeElement === document.body) button.focus();
     }
-  });
+    if (focused !== document.body && document.activeElement === document.body) {
+      (next.length === 1 && !outcomes[0] ? entries.get(next[0]).outcome.querySelector("button") : button)?.focus();
+    }
+    const failed = outcomes.filter((ok) => !ok).length;
+    toast(failed ? (failed === next.length ? "Data refresh failed" : "Some data sources could not be refreshed") :
+      next.length === 1 ? names[next[0]] + " refreshed" : "Data refreshed", {error: failed > 0});
+  }
+
   button.disabled = true;
   try {
-    await load();
+    const result = await call("/api/settings");
+    for (const key of Object.keys(names)) updateSource(key, result.sources[key]);
+    const groq = text("span");
+    groq.append(text("span", result.groq ? "Configured" : "Optional", "badge neutral"));
+    if (!result.groq) groq.append(text("span", "Set GROQ_API_KEY before launch", "cell-note"));
+    definition(services, "Groq", groq);
+    definition(services, "Network", result.offline ? "Offline mode" : "Online providers enabled");
+    button.addEventListener("click", () => refresh(["catalog", "benchmarks", "rankings"]));
+    button.disabled = false;
     report(status, "");
   } catch (error) {
     report(status, error.message, true);
   } finally {
-    setSettingsLoading(false);
+    for (const panel of [sources, services]) {
+      byId(panel.id + "-skeleton").hidden = true;
+      panel.hidden = !panel.hasChildNodes();
+    }
     status.classList.remove("visually-hidden");
-    button.disabled = false;
   }
 }
+
 
 const page = document.body.dataset.page;
 if (page === "/") home();

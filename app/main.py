@@ -430,8 +430,8 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         return {"sources": result, "groq": bool(api_key) and not offline, "offline": offline}
 
     @app.post("/api/settings/refresh")
-    async def refresh(request: Request):
-        return await request.app.state.providers.refresh()
+    async def refresh(request: Request, source: Literal["catalog", "benchmarks", "rankings"] | None = None):
+        return await request.app.state.providers.refresh(source)
 
     @app.post("/api/games/{key}/explain")
     async def explain(request: Request, key: str):

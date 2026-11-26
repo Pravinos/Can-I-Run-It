@@ -533,7 +533,7 @@ class Providers:
             return {"preset": preset, **result}
         return await asyncio.gather(*(row(preset) for preset in PRESETS))
 
-    async def refresh(self):
+    async def refresh(self, source=None):
         async def catalog():
             response = await self.client.get(CATALOG_DOWNLOAD)
             response.raise_for_status()
@@ -567,6 +567,7 @@ class Providers:
                 return {"ok": True, "result": await loader()}
             except (ProviderError, httpx.HTTPError, ValueError):
                 return {"ok": False, "message": "Refresh failed. Last available data was kept."}
-        names = ("catalog", "benchmarks", "rankings")
-        values = await asyncio.gather(*(refresh_one(loader) for loader in (catalog, benchmarks, rankings)))
+        loaders = {"catalog": catalog, "benchmarks": benchmarks, "rankings": rankings}
+        names = (source,) if source else tuple(loaders)
+        values = await asyncio.gather(*(refresh_one(loaders[name]) for name in names))
         return dict(zip(names, values))

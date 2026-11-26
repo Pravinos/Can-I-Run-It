@@ -33,7 +33,7 @@ try {
 } catch { $result.errors += 'OS inventory' }
 try {
   $result.drives = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {
-    @{id=$_.DeviceID; free=$_.FreeSpace; media=$null}
+    @{id=$_.DeviceID; free=$_.FreeSpace; total=$_.Size; media=$null}
   })
 } catch { $result.errors += 'Drive inventory' }
 foreach ($drive in $result.drives) {
@@ -257,7 +257,13 @@ def _fallback_inventory(result):
         drive_type.argtypes = [ct.c_wchar_p]
         drives = [{"id": f"{chr(65+i)}:", "media": None} for i in range(26)
                   if mask & (1 << i) and drive_type(f"{chr(65+i)}:\\") == 3]
-        result["drives"] = [{**drive, "free": drive_free(drive)} for drive in drives]
+        for drive in drives:
+            try:
+                usage = shutil.disk_usage(drive["id"] + "\\")
+                drive.update(free=usage.free, total=usage.total)
+            except OSError:
+                pass
+        result["drives"] = drives
 
 
 def scan():
