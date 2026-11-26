@@ -114,11 +114,59 @@ function steamArtwork({id, header_art}, style) {
   return image;
 }
 
-function renderGameCards(list, games, description, artwork) {
-  list.replaceChildren(...games.map((game) => {
+const verdictQueue = new Map();
+let verdictFrame;
+let verdictBatchActive = false;
+
+async function flushTileVerdicts() {
+  verdictFrame = undefined;
+  if (verdictBatchActive || !verdictQueue.size) return;
+  verdictBatchActive = true;
+  const batch = new Map([...verdictQueue].slice(0, 20));
+  for (const key of batch.keys()) verdictQueue.delete(key);
+  let verdicts = new Map();
+  try {
+    const {results} = await call("/api/verdicts", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({appIds: [...batch.keys()]})});
+    verdicts = new Map(results.map((result) => [result.appId, result]));
+  } catch { /* A verdict lookup does not prevent opening a game. */ }
+  for (const [id, targets] of batch) {
+    for (const {slot, index} of targets) {
+      if (slot.isConnected) renderTileVerdict(slot, id, verdicts.get(id), index);
+    }
+  }
+  verdictBatchActive = false;
+  if (verdictQueue.size) flushTileVerdicts();
+}
+
+function renderTileVerdict(slot, id, result, index) {
+  const states = {runs: ["RUNS", "pass"], playable: ["PLAYABLE", "mixed"],
+    below: ["BELOW MIN", "fail"], unknown: ["NO DATA", "neutral"]};
+  const [label, tone] = states[result?.status] || states.unknown;
+  const badge = text("span", label, "tile-verdict " + tone);
+  const fps = result?.fps;
+  const delay = Math.min(index, 6) * motionTime("stagger");
+  const play = sessionOnce("tile-verdict:" + id);
+  if (["runs", "playable"].includes(result?.status) && (Number.isFinite(fps) || Array.isArray(fps))) {
+    const digits = text("span", formatFps(fps));
+    badge.append(document.createTextNode(result.fpsSource === "estimated" ? " · ≈" : " · "), digits,
+      document.createTextNode(" FPS"));
+    if (play) animateNumber(digits, fps, {delay, format: formatFps});
+  }
+  slot.replaceChildren(badge);
+  if (play) motion(badge, [{opacity: 0, transform: "scale(.9)"}, {opacity: 1, transform: "scale(1)"}],
+    "dur-nav", {delay, easing: motionToken("ease-pop"), fill: "backwards"});
+}
+
+function renderGameCards(list, games, description, artwork, remove) {
+  const existing = new Map([...list.children].map((item) => [item.dataset.gameId, item]));
+  const desired = games.map((game, index) => {
+    if (existing.has(game.id)) return existing.get(game.id);
     const item = text("li");
+    item.dataset.gameId = game.id;
     const card = link("", gameUrl(game.id));
-    card.className = "game-card panel" + (artwork === "release-art" ? " release-card" : "");
+    card.className = "game-card panel" + (artwork ? " release-card tile-card" : "");
+    card.dataset.gameId = game.id;
     const body = text("span", "", "game-card-body");
     const label = text("span");
     label.append(text("strong", game.name));
@@ -126,12 +174,39 @@ function renderGameCards(list, games, description, artwork) {
     if (detail) label.append(text("small", detail));
     body.append(label, icon("right"));
     const image = artwork && steamArtwork(game, artwork);
-    if (image && artwork === "release-art") card.append(image);
-    if (image && artwork === "recent-art") body.prepend(image);
+    if (artwork) {
+      const poster = text("span", "", "tile-poster");
+      if (image) poster.append(image);
+      poster.append(text("span", "", "tile-glare"));
+      const slot = text("span", "", "tile-verdict-slot");
+      slot.append(skeleton("tile-verdict-placeholder"));
+      poster.append(slot);
+      card.append(poster);
+      spotlight(card, true);
+      if (sessionOnce("tile-enter:" + game.id + ":" + artwork)) {
+        revealOnScroll(item, index, artwork === "recent-art" ? "translateX(-8px)" : "translateY(12px)", "stagger-short");
+      }
+      whenVisible(card, () => {
+        if (!verdictQueue.has(game.id)) verdictQueue.set(game.id, []);
+        verdictQueue.get(game.id).push({slot, index});
+        if (verdictFrame === undefined) verdictFrame = requestAnimationFrame(flushTileVerdicts);
+      });
+    }
     card.append(body);
     item.append(card);
+    if (remove) {
+      const button = text("button", "×", "remove-recent");
+      button.type = "button";
+      button.setAttribute("aria-label", "Remove " + game.name + " from recent searches");
+      button.addEventListener("click", () => remove(game, item));
+      item.append(button);
+    }
     return item;
-  }));
+  });
+  for (const item of existing.values()) if (!desired.includes(item)) item.remove();
+  desired.forEach((item, index) => {
+    if (list.children[index] !== item) list.insertBefore(item, list.children[index] || null);
+  });
   list.hidden = games.length === 0;
 }
 
@@ -143,6 +218,30 @@ function setupRecentGames() {
   const toggle = byId("recent-games-toggle");
   const caption = toggle.querySelector("span");
   let expanded = false;
+  let games = recentGames();
+
+  function persist() {
+    try { localStorage.setItem(recentGamesKey, JSON.stringify(games)); } catch { /* Keep in-memory history usable. */ }
+  }
+
+  async function remove(game, item) {
+    const originalIndex = games.findIndex(({id}) => id === game.id);
+    if (originalIndex < 0) return;
+    games = games.filter(({id}) => id !== game.id);
+    persist();
+    const focused = item.contains(document.activeElement);
+    item.inert = true;
+    const exit = motion(item, [{opacity: 1}, {opacity: 0, transform: "translateX(-8px)"}], "dur-state");
+    if (exit) await exit.finished.catch(() => {});
+    render();
+    if (focused) (list.querySelector("a") || byId("game-search")).focus();
+    toast("Removed", {action: "Undo", duration: "dur-undo", run: () => {
+      if (!games.some(({id}) => id === game.id)) games.splice(originalIndex, 0, game);
+      games = games.slice(0, recentGamesLimit);
+      persist();
+      render();
+    }});
+  }
 
   function updateVisibility() {
     const canExpand = moreList.childElementCount > 0;
@@ -153,12 +252,15 @@ function setupRecentGames() {
     setExpanded(more, expanded);
   }
 
-  function refresh() {
-    const games = recentGames();
-    renderGameCards(list, games.slice(0, recentGamesPreview), ({year}) => year, "recent-art");
-    renderGameCards(moreList, games.slice(recentGamesPreview), ({year}) => year, "recent-art");
+  function render() {
+    renderGameCards(list, games.slice(0, recentGamesPreview), ({year}) => year, "recent-art", remove);
+    renderGameCards(moreList, games.slice(recentGamesPreview), ({year}) => year, "recent-art", remove);
     section.hidden = games.length === 0;
     updateVisibility();
+  }
+  function refresh() {
+    games = recentGames();
+    render();
   }
 
   toggle.addEventListener("click", () => {
@@ -236,129 +338,168 @@ function icon(name) {
   return node;
 }
 
-async function home() {
-  setupRecentGames();
-  loadMonthlyReleases();
-  loadPopularGames();
+function setupGameSearch() {
   const input = byId("game-search");
+  const form = byId("search-form");
+  const submit = form.querySelector("button");
+  const field = input.closest(".search-field");
   const status = byId("search-status");
   const options = byId("search-options");
   const results = byId("search-results");
   const preview = byId("search-skeleton");
+  const empty = byId("search-empty");
+  const placeholder = byId("search-suggestion");
   let pending;
-  let loadingTimer;
-  let searching = false;
-  let sequence = 0;
-  const isURL = () => /^(?:[a-z]+:\/\/|(?:www\.)?store\.steampowered\.com\/)/i.test(input.value.trim());
-  function setSearchLoading(loading, message = "") {
-    clearTimeout(loadingTimer);
-    searching = loading;
-    status.classList.toggle("visually-hidden", loading);
-    report(status, message);
-    if (loading) {
-      loadingTimer = setTimeout(() => {
-        results.hidden = true;
-        preview.hidden = false;
-        setExpanded(options, true);
-      }, 120);
-    }
+  let typing;
+  let request;
+  let entries = [];
+  let active = -1;
+  let suggestionIndex = 0;
+  let suggestion = "";
+  let typed = 0;
+  let erasing = false;
+  const steamLink = () => {
+    const match = input.value.trim().match(/^(?:https?:\/\/)?store\.steampowered\.com\/app\/([1-9][0-9]{0,9})(?:[/?#]|$)/i);
+    return match && Number(match[1]) <= 2 ** 32 - 1 ? match[1] : null;
+  };
+
+  function setActive(index) {
+    active = index;
+    results.style.setProperty("--result-index", index);
+    results.classList.toggle("has-active", index >= 0);
+    entries.forEach((entry, position) => entry.setAttribute("aria-selected", String(position === index)));
+    input.removeAttribute("aria-activedescendant");
+    if (entries[index]) input.setAttribute("aria-activedescendant", entries[index].id);
   }
-  async function search() {
-    const version = ++sequence;
+
+  function show(kind) {
+    results.hidden = kind !== "results";
+    preview.hidden = kind !== "loading";
+    empty.hidden = kind !== "empty";
+    options.hidden = !kind;
+    input.setAttribute("aria-expanded", String(Boolean(kind)));
+    if (kind !== "results") setActive(-1);
+  }
+
+  function navigate(id) {
+    busyButton(submit, "Opening…");
+    location.assign(gameUrl(id));
+  }
+  window.addEventListener("pageshow", () => busyButton(submit));
+
+  async function lookup(openSingle = false) {
     const query = input.value.trim();
-    setExpanded(options, false);
-    if (!query) {
-      setSearchLoading(false);
-      return [];
-    }
-    setSearchLoading(true, "Searching…");
+    if (!query) return;
+    request?.abort();
+    const current = request = new AbortController();
+    const timer = setTimeout(() => show("loading"), motionTime("dur-hover"));
     try {
-      const matches = await call("/api/games?q=" + encodeURIComponent(query));
-      if (version !== sequence) return [];
-      results.replaceChildren();
-      for (const game of matches) {
+      const matches = (await call("/api/games?q=" + encodeURIComponent(query), {signal: current.signal})).slice(0, 6);
+      if (current.signal.aborted || query !== input.value.trim()) return;
+      if (openSingle && matches.length === 1) return navigate(matches[0].id);
+      const highlight = text("li", "", "search-highlight");
+      highlight.setAttribute("role", "presentation");
+      highlight.setAttribute("aria-hidden", "true");
+      results.replaceChildren(highlight);
+      entries = matches.map((game, index) => {
         const row = text("li");
-        const entry = link(game.name, gameUrl(game.id));
+        row.setAttribute("role", "presentation");
+        const entry = link("", gameUrl(game.id));
+        entry.id = "search-match-" + index;
+        entry.tabIndex = -1;
+        entry.setAttribute("role", "option");
+        entry.append(steamArtwork(game, "search-thumb") || text("span", "", "search-thumb"), text("strong", game.name));
         if (game.year) entry.append(text("span", game.year, "cell-note"));
+        entry.addEventListener("pointerenter", () => setActive(index));
+        entry.addEventListener("pointerdown", (event) => event.preventDefault());
+        entry.addEventListener("click", (event) => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          navigate(game.id);
+        });
         row.append(entry);
         results.append(row);
-      }
-      setSearchLoading(false);
-      if (matches.length) {
-        const replacingPreview = !options.hidden;
-        preview.hidden = true;
-        results.hidden = false;
-        setExpanded(options, true);
-        if (replacingPreview) revealUpdate(results);
-      } else {
-        setExpanded(options, false);
-      }
-      report(status, matches.length ? matches.length + (matches.length === 1 ? " result" : " results") : "No games found. Try another title or a Steam link.");
-      return matches;
+        motion(row, [{opacity: 0}, {opacity: 1}], "dur-enter", {delay: index * motionTime("stagger-search"), fill: "backwards"});
+        return entry;
+      });
+      show(matches.length ? "results" : "empty");
+      setActive(openSingle && matches.length ? 0 : -1);
+      report(status, matches.length ? matches.length + (matches.length === 1 ? " result" : " results") : "No match. Try the Steam link.");
     } catch (error) {
-      if (version === sequence) {
-        setSearchLoading(false);
-        setExpanded(options, false);
+      if (error.name !== "AbortError") {
+        show(null);
         report(status, error.message, true);
       }
-      return [];
+    } finally {
+      clearTimeout(timer);
+      if (current === request) request = undefined;
     }
   }
-  input.addEventListener("input", () => {
+
+  function resetLookup() {
     clearTimeout(pending);
-    sequence++;
-    setExpanded(options, false);
-    setSearchLoading(false);
-    if (!isURL()) pending = setTimeout(() => {
-      pending = undefined;
-      search();
-    }, 180);
+    request?.abort();
+    show(null);
+  }
+
+  function updateTyping(delay = "delay-typing") {
+    clearTimeout(typing);
+    const paused = document.hidden || reducedMotion.matches || input.value || document.activeElement === input;
+    field.classList.toggle("suggesting", !paused && Boolean(placeholder.textContent));
+    if (!paused) typing = setTimeout(type, motionTime(delay));
+  }
+  function type() {
+    if (!suggestion) {
+      const names = [...new Set([...recentGames().map(({name}) => name),
+        ...[...document.querySelectorAll("#monthly-releases .game-card strong")].slice(0, 6).map((node) => node.textContent),
+        "Paste a Steam link…"])];
+      suggestion = names[suggestionIndex++ % names.length];
+    }
+    typed += erasing ? -1 : 1;
+    placeholder.textContent = suggestion.slice(0, typed);
+    if (!erasing && typed === suggestion.length) {
+      erasing = true;
+      updateTyping("hold-typing");
+    } else if (erasing && !typed) {
+      erasing = false;
+      suggestion = "";
+      updateTyping("delay-typing");
+    } else updateTyping(erasing ? "step-erase" : "step-type");
+  }
+
+  input.addEventListener("input", () => {
+    resetLookup();
+    report(status, "");
+    const steam = Boolean(steamLink());
+    form.classList.toggle("steam-ready", steam);
+    submit.setAttribute("aria-label", steam ? "Check this game" : "Search");
+    updateTyping();
+    if (!steam && input.value.trim()) pending = setTimeout(lookup, motionTime("dur-debounce"));
   });
-  byId("search-form").addEventListener("submit", async (event) => {
+  input.addEventListener("focus", () => {
+    updateTyping();
+    if (input.value.trim() && !steamLink()) pending = setTimeout(lookup, motionTime("dur-debounce"));
+  });
+  input.addEventListener("blur", () => {
+    resetLookup();
+    updateTyping();
+  });
+  form.addEventListener("submit", (event) => {
     event.preventDefault();
     clearTimeout(pending);
-    pending = undefined;
-    if (!isURL()) {
-      const matches = await search();
-      if (matches.length === 1) location.assign(gameUrl(matches[0].id));
-      else if (matches.length) results.querySelector("a").focus();
-      return;
-    }
-    setExpanded(options, false);
-    const version = ++sequence;
-    setSearchLoading(true, "Looking up the Steam game…");
-    try {
-      const value = input.value.trim();
-      const url = /^[a-z]+:\/\//i.test(value) ? value : "https://" + value;
-      const game = await call("/api/games/resolve/steam?url=" + encodeURIComponent(url));
-      if (version === sequence) location.assign(gameUrl(game.id));
-    } catch (error) {
-      if (version === sequence) {
-        setSearchLoading(false);
-        setExpanded(options, false);
-        report(status, error.message, true);
-      }
-    }
+    const steam = steamLink();
+    if (steam) return navigate(steam);
+    if (!results.hidden && active >= 0) return entries[active].click();
+    lookup(true);
   });
-  byId("search-form").parentElement.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && event.target === input && (pending || searching)) {
-      clearTimeout(pending);
-      pending = undefined;
-      sequence++;
-      setSearchLoading(false);
-      setExpanded(options, false);
-    }
-    if (options.hidden || results.hidden) return;
-    const entries = Array.from(results.querySelectorAll("a"));
-    const focused = entries.indexOf(document.activeElement);
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
       event.preventDefault();
-      const next = event.key === "ArrowDown" ? Math.min(focused + 1, entries.length - 1) :
-        (focused < 0 ? entries.length - 1 : focused - 1);
-      (entries[next] || input).focus();
-    } else if (event.key === "Escape") {
-      input.focus();
-      setExpanded(options, false);
+      resetLookup();
+    } else if (["ArrowDown", "ArrowUp"].includes(event.key) && !results.hidden && entries.length) {
+      event.preventDefault();
+      const next = event.key === "ArrowDown" ? active + 1 : active < 0 ? entries.length - 1 : active - 1;
+      setActive((next + entries.length) % entries.length);
     }
   });
   document.addEventListener("keydown", (event) => {
@@ -368,25 +509,58 @@ async function home() {
       input.focus();
     }
   });
+  document.addEventListener("visibilitychange", () => updateTyping());
+  reducedMotion.addEventListener("change", () => updateTyping());
+  updateTyping();
+}
+
+async function home() {
+  setupRecentGames();
+  loadMonthlyReleases();
+  loadPopularGames();
+  setupGameSearch();
+  const hero = document.querySelector(".hero");
+  spotlight(hero);
+  if (sessionOnce("home-hero")) hero.classList.add("hero-entrance");
   call("/api/settings").then(({sources}) => {
     const {data, updated} = sources.catalog;
     const date = updated && new Intl.DateTimeFormat(undefined, {dateStyle: "medium"}).format(updated * 1000);
     const count = data?.games && Number(data.games).toLocaleString() + " titles";
-    byId("catalog-summary").textContent = ["Catalog · PCGameBenchmarks", count, date && "Updated " + date].filter(Boolean).join(" · ");
-  }).catch(() => {}).finally(() => { byId("catalog-skeleton").hidden = true; });
+    const catalog = byId("catalog-summary");
+    catalog.lastElementChild.textContent = ["Catalog · PCGameBenchmarks", count, date ? "Updated " + date : "Update date unavailable"].filter(Boolean).join(" · ");
+    catalog.classList.toggle("fresh", isFresh(updated));
+    motion(catalog.firstElementChild, [{transform: "scale(.85)"}, {transform: "scale(1.35)"}, {transform: "scale(1)"}], "dur-tick");
+  }).catch(() => {});
   try {
-    const {profile} = await call("/api/pc");
+    const {profile, scannedAt} = await call("/api/pc");
+    const scanning = sessionOnce("home-hardware");
     const values = {GPU: profile.gpu?.name, CPU: profile.cpu?.trim().replace(/\s+\d+[- ]Core Processor$/i, ""), RAM: gib(profile.ram)};
     byId("summary").replaceChildren(...Object.entries(values).map(([label, value]) => {
       const chip = text("span", "", "chip");
       chip.append(text("small", label), text("strong", value || "Unavailable"));
       return chip;
     }));
-    revealUpdate(byId("summary"));
+    if (scanning) [...byId("summary").children].forEach((chip, index) => motion(chip, [{opacity: .4}, {opacity: 1}],
+      "dur-state", {delay: index * motionTime("stagger"), fill: "backwards"}));
+    const freshness = byId("hardware-freshness");
+    if (scannedAt) {
+      const updateTime = () => {
+        const seconds = Math.max(0, Math.floor(Date.now() / 1000 - scannedAt));
+        freshness.classList.toggle("recent-scan", seconds < 300);
+        freshness.lastElementChild.textContent = seconds < 60 ? "Detected just now" :
+          seconds < 3600 ? "Detected " + Math.floor(seconds / 60) + " min ago" :
+            "Detected " + new Intl.RelativeTimeFormat().format(-Math.floor(seconds / 3600), "hour");
+      };
+      updateTime();
+      setInterval(() => { if (!document.hidden) updateTime(); }, 30000);
+      document.addEventListener("visibilitychange", updateTime);
+    }
   } catch (error) {
     report(byId("summary"), error.message, true);
   }
 }
+
+const isFresh = (updated) => Boolean(updated && Date.now() / 1000 - updated < 30 * 86400);
 
 function definition(list, name, value) {
   const group = text("div");

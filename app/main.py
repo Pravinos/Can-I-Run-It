@@ -3,6 +3,8 @@ import hashlib
 import json
 import os
 import re
+import time
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -153,6 +155,10 @@ def compatibility(game, profile, rankings):
             for tier, requirements in game["tiers"].items()}
 
 
+class VerdictBatch(BaseModel):
+    appIds: list[str] = Field(min_length=1, max_length=20)
+
+
 def verdict_status(tiers):
     minimum, recommended = (tiers[name]["status"] for name in ("minimum", "recommended"))
     if minimum == "fail":
@@ -177,7 +183,10 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
     data_path = db_path or Path(os.environ.get("CANIRUNIT_DATA_DIR", default_data)) / "app.sqlite3"
     storage = Storage(data_path)
     scanner_lock = asyncio.Lock()
+    verdict_cache = OrderedDict()
+    verdict_pending = {}
     saved_inventory = None
+    scanned_at = None
     api_key = os.environ.get("GROQ_API_KEY", "") if groq_key is None else groq_key
     offline = offline or os.environ.get("CANIRUNIT_OFFLINE") == "1"
 
@@ -239,16 +248,17 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         return storage.get("hardware", "settings")[0] or {}
 
     async def inventory(force=False):
-        nonlocal saved_inventory
+        nonlocal saved_inventory, scanned_at
         async with scanner_lock:
             if saved_inventory is None or force:
                 saved_inventory = await asyncio.to_thread(scanner)
+                scanned_at = time.time()
             return saved_inventory
 
     async def hardware_response(force=False):
         saved = await inventory(force)
         settings = hardware_settings()
-        return {"inventory": saved, "settings": settings,
+        return {"inventory": saved, "settings": settings, "scannedAt": scanned_at,
                 "profile": selected_profile(saved, settings, refresh_space=True)}
 
     @app.get("/api/pc")
@@ -339,11 +349,64 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         return {"tiers": tiers, "status": verdict_status(tiers), "fpsRows": rows,
                 "headlineFps": headline_fps(rows)}
 
+    def profile_hash(profile):
+        return hashlib.sha256(json.dumps(profile, sort_keys=True).encode()).hexdigest()
+
+    async def cached_result(provider, game, profile, fingerprint):
+        version = storage.data_version()
+        key = (game["id"], fingerprint, version, game["updated"])
+        now = time.monotonic()
+        if key in verdict_cache and verdict_cache[key][0] > now:
+            verdict_cache.move_to_end(key)
+            return verdict_cache[key][1]
+
+        async def compute():
+            try:
+                result = await game_result(provider, game, profile)
+                verdict_cache[key] = (time.monotonic() + 300, result)
+                verdict_cache.move_to_end(key)
+                if len(verdict_cache) > 256:
+                    verdict_cache.popitem(last=False)
+                return result
+            finally:
+                verdict_pending.pop(key, None)
+
+        if key not in verdict_pending:
+            verdict_pending[key] = asyncio.create_task(compute())
+        return await asyncio.shield(verdict_pending[key])
+
     @app.get("/api/games/{key}/result")
     async def result(request: Request, key: str):
         game, profile = await game_and_profile(request, key)
-        result = await game_result(request.app.state.providers, game, profile)
+        result = await cached_result(request.app.state.providers, game, profile, profile_hash(profile))
         return {**result, "game": {name: value for name, value in game.items() if name != "row"}, "profile": profile}
+
+    @app.post("/api/verdicts")
+    async def verdicts(request: Request, batch: VerdictBatch):
+        saved = await inventory()
+        profile = selected_profile(saved, hardware_settings(), refresh_space=True)
+        fingerprint = profile_hash(profile)
+        concurrency = asyncio.Semaphore(4)
+
+        async def tile(key):
+            entry = {"appId": key, "status": "unknown", "fps": None, "fpsSource": None, "preset": None, "resolution": "1080p"}
+            async with concurrency:
+                try:
+                    game = await game_data(request, key)
+                except HTTPException as error:
+                    if error.status_code == 404:
+                        return entry
+                    raise
+                result = await cached_result(request.app.state.providers, game, profile, fingerprint)
+            entry["status"] = result["status"]
+            headline = result["headlineFps"]
+            if headline:
+                entry.update(fps=headline.get("range") or headline.get("fps"), fpsSource=headline["status"],
+                             preset=headline["preset"].lower())
+            return entry
+
+        results = await asyncio.gather(*(tile(key) for key in dict.fromkeys(batch.appIds)))
+        return {"profileHash": fingerprint, "results": results}
 
     @app.get("/api/games/{key}/fps")
     async def fps(request: Request, key: str, resolution: Literal["1080p", "1440p", "4K"] = "1080p"):

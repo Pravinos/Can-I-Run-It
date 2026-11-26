@@ -51,27 +51,32 @@
   <main id="main" class="layout container {{ 'home' if page == '/' else 'game' if game_key else 'dashboard' }}" tabindex="-1">
     {% if page == '/' %}
       <section class="hero panel">
+        <span class="hero-glow" aria-hidden="true"></span>
+        <span class="hero-dots" aria-hidden="true"></span>
         <p class="eyebrow">Self-hosted · Runs on your hardware</p>
-        <h1>Can your PC run it?</h1>
+        <h1>{% for word in ['Can', 'your', 'PC', 'run', 'it?'] %}<span class="hero-word"><span>{{ word }}</span></span>{{ ' ' if not loop.last }}{% endfor %}</h1>
         <p class="intro">Check game requirements and see the FPS you can expect on your PC.</p>
         <form class="search" id="search-form" role="search">
           <label class="visually-hidden" for="game-search">Game title or Steam link</label>
           <div class="search-field">
             {{ icon('search') }}
-            <input type="search" id="game-search" name="q" placeholder="Game title or Steam link" maxlength="400" autocomplete="off" aria-keyshortcuts="/" aria-controls="search-results" required>
+            <input type="search" id="game-search" name="q" placeholder="Game title or Steam link" maxlength="400" autocomplete="off" role="combobox" aria-label="Game title or Steam link" aria-autocomplete="list" aria-expanded="false" aria-keyshortcuts="/" aria-controls="search-results" required>
+            <span id="search-suggestion" aria-hidden="true"></span>
+            <span class="steam-chip badge pass">✓ Steam link detected</span>
             <kbd aria-hidden="true">/</kbd>
           </div>
-          <button type="submit" class="primary">Search {{ icon('right') }}</button>
+          <button type="submit" class="primary" aria-label="Search"><span class="search-caption" aria-hidden="true"><span>Search</span><span>Check this game</span></span>{{ icon('right') }}</button>
+          <div id="search-options" hidden>
+            <ul id="search-results" class="search-results" role="listbox" aria-label="Game results" hidden></ul>
+            <ul id="search-skeleton" class="search-results" aria-hidden="true" hidden>
+              {% for width in ['medium', 'wide', 'short'] %}
+                <li class="search-skeleton-row">{{ skeleton(kind='search-thumb') }}{{ skeleton(width) }}{{ skeleton('tiny', 'skeleton-small') }}</li>
+              {% endfor %}
+            </ul>
+            <p id="search-empty" class="search-results" hidden>No match. Try the Steam link.</p>
+          </div>
         </form>
-        <div id="search-status" class="search-status" aria-live="polite"></div>
-        <div id="search-options" class="motion-disclosure" hidden inert>
-          <ul id="search-results" class="search-results" aria-label="Game results" hidden></ul>
-          <ul id="search-skeleton" class="search-results" aria-hidden="true" hidden>
-            {% for width in ['medium', 'wide', 'short'] %}
-              <li class="search-skeleton-row">{{ skeleton(width) }}{{ skeleton('tiny', 'skeleton-small') }}</li>
-            {% endfor %}
-          </ul>
-        </div>
+        <div id="search-status" class="search-status visually-hidden" aria-live="polite"></div>
       </section>
       <section class="panel hardware-summary" aria-labelledby="hardware-heading">
         <span class="hardware-icon">{{ icon('cpu') }}</span>
@@ -81,6 +86,7 @@
             <span class="visually-hidden">Reading your hardware…</span>
             <span class="skeleton-chips" aria-hidden="true">{{ skeleton('label') }}{{ skeleton('label') }}{{ skeleton('compact') }}</span>
           </div>
+          <p id="hardware-freshness" class="freshness"><span class="status-dot"></span><span>Detection time unavailable</span></p>
         </div>
         <a href="/my-pc" class="button secondary">View hardware {{ icon('right') }}</a>
       </section>
@@ -310,7 +316,7 @@
   </main>
   {% if not game_key %}
     <footer class="footer container">
-      {% if page == '/' %}<span id="catalog-summary">Catalog · PCGameBenchmarks</span><span id="catalog-skeleton" aria-hidden="true">{{ skeleton('label', 'skeleton-small') }}</span><a href="/settings">Manage data</a>
+      {% if page == '/' %}<span id="catalog-summary" class="freshness"><span class="status-dot"></span><span>Catalog · PCGameBenchmarks</span></span><a href="/settings">Manage data</a>
       {% elif page == '/my-pc' %}Hardware is scanned on the machine running this app.
       {% else %}<a href="/">Back to games</a>{% endif %}
     </footer>

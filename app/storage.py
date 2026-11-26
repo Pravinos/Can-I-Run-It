@@ -47,6 +47,10 @@ class Storage:
                        (namespace, key, json.dumps(value), updated))
         return updated
 
+    def data_version(self):
+        with self.connect() as db:
+            return tuple(db.execute("SELECT key, updated FROM records WHERE namespace='data' ORDER BY key"))
+
     def import_catalog(self, raw, version):
         reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline=""))
         required = {"name", "release_year", "steam_appid", "min_cpu", "min_gpu", "min_ram_gb",
