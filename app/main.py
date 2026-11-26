@@ -193,7 +193,10 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+        policy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+        if not offline:
+            policy += "; img-src 'self' https://shared.fastly.steamstatic.com"
+        response.headers["Content-Security-Policy"] = policy
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response
@@ -206,7 +209,8 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         if key:
             validate_game_key(key)
         return templates.TemplateResponse(request, "index.html", {"game_key": key or "",
-                                          "page": request.url.path, "groq_enabled": bool(api_key) and not offline})
+                                          "page": request.url.path, "offline": offline,
+                                          "groq_enabled": bool(api_key) and not offline})
 
     @app.get("/api/health")
     def health():
@@ -270,6 +274,12 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
     def validate_game_key(key):
         if not GAME_KEY.fullmatch(key) or (key.isdigit() and int(key) > 2**32 - 1):
             raise HTTPException(404, "Game not found.")
+
+    @app.get("/api/games/{key}/artwork")
+    async def artwork(request: Request, key: str):
+        validate_game_key(key)
+        header = await request.app.state.providers.steam_header(key) if not offline and key.isdigit() else None
+        return {"header_art": header}
 
     async def game_data(request, key):
         validate_game_key(key)

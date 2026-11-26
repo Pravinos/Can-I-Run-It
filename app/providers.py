@@ -15,6 +15,7 @@ from .storage import CATALOG_SOURCE
 
 STEAM = "https://store.steampowered.com"
 STEAM_CHART = STEAM + "/charts/mostplayed"
+STEAM_HEADER = r"(?:[a-f0-9]{40}/)?header(?:_alt_assets_[0-9]+)?\.jpg(?:\?t=[0-9]+)?"
 FPSHQ = "https://fpshq.com/api/v1"
 BENCHMARK = "https://opengpubenchmarks.com"
 CATALOG_DOWNLOAD = CATALOG_SOURCE + "/resolve/main/games.csv"
@@ -69,7 +70,14 @@ def steam_payload(raw, identifier):
     name = data.get("name")
     if not isinstance(name, str) or not name.strip():
         raise ProviderError("Steam returned an incomplete game listing.")
-    return {"name": name, "tiers": tiers}
+    result = {"name": name, "tiers": tiers, "header_art": None}
+    header = data.get("header_image")
+    if isinstance(header, str):
+        prefix = rf"https://shared\.(?:akamai|fastly)\.steamstatic\.com/store_item_assets/steam/apps/{identifier}/"
+        match = re.fullmatch(prefix + "(" + STEAM_HEADER + ")", header)
+        if match:
+            result["header_art"] = match[1]
+    return result
 
 
 def benchmark_payload(raw):
@@ -222,9 +230,10 @@ class Providers:
         except (httpx.HTTPError, ValueError) as error:
             raise ProviderError("The data provider is unavailable.") from error
 
-    async def cached(self, namespace, key, ttl, loader):
+    async def cached(self, namespace, key, ttl, loader, *, required_field=None):
         saved, updated = self.storage.get(namespace, key)
-        if saved is not None and time.time() - updated < ttl:
+        if (saved is not None and time.time() - updated < ttl
+                and (required_field is None or required_field in saved)):
             return saved, updated, False
         try:
             data = await loader()
@@ -245,6 +254,7 @@ class Providers:
         queries = json.loads(page["renderContext"]["queryData"])["queries"]
         charts = {}
         games = {}
+        headers = {}
         for query in queries:
             key = query["queryKey"]
             data = query["state"].get("data")
@@ -256,12 +266,16 @@ class Providers:
                 appid, name = data.get("appid"), data.get("name")
                 if type(appid) is int and 0 < appid <= 2**32 - 1 and isinstance(name, str) and name.strip():
                     games[appid] = name.strip()
-        return charts, games
+            elif key[0] == "StoreItem" and key[2:] == ["include_assets"] and isinstance(key[1], str):
+                header = data.get("header")
+                if isinstance(header, str) and re.fullmatch(STEAM_HEADER, header):
+                    headers[key[1]] = header
+        return charts, games, headers
 
     async def popular_games(self):
         async def load():
             try:
-                charts, games = await self._steam_chart(STEAM_CHART)
+                charts, games, _ = await self._steam_chart(STEAM_CHART)
                 ranks = charts["ChartsMostPlayedByConcurrent"][1]["rgRanks"]
                 results = []
                 seen = set()
@@ -288,7 +302,7 @@ class Providers:
     async def monthly_releases(self):
         async def load():
             try:
-                charts, games = await self._steam_chart(STEAM + "/charts/")
+                charts, games, headers = await self._steam_chart(STEAM + "/charts/")
                 (year, month_index), chart = charts["ChartsMonthlyTopReleases"]
                 # The chart key uses a zero-based month.
                 if type(year) is not int or not 2004 <= year <= 9999 or type(month_index) is not int or not 0 <= month_index <= 11:
@@ -297,31 +311,52 @@ class Providers:
                 for row in chart["top_combined_app_and_dlc_releases"]:
                     appid, tier = row.get("appid"), row.get("app_release_rank")
                     if type(appid) is int and appid in games and type(tier) is int and 1 <= tier <= 3:
-                        releases.setdefault(appid, {"id": str(appid), "name": games[appid], "tier": tier})
+                        release = {"id": str(appid), "name": games[appid], "tier": tier}
+                        if f"app_{appid}" in headers:
+                            release["header_art"] = headers[f"app_{appid}"]
+                        releases.setdefault(appid, release)
                 if not releases:
                     raise ValueError("Empty Steam monthly chart")
-                return {"month": f"{year:04d}-{month_index + 1:02d}",
+                return {"month": f"{year:04d}-{month_index + 1:02d}", "includes_artwork": True,
                         "games": sorted(releases.values(), key=lambda game: game["tier"])[:10]}
             except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as error:
                 raise ProviderError("Steam monthly releases are temporarily unavailable.") from error
 
         try:
-            data, _, stale = await self.cached("steam-charts", "monthly-releases", DAY, load)
+            data, _, stale = await self.cached("steam-charts", "monthly-releases", DAY, load,
+                                              required_field="includes_artwork")
         except ProviderError:
             return {"games": [], "month": None, "stale": False}
-        return {**data, "stale": stale}
+        return {"month": data["month"], "games": data["games"], "stale": stale}
+
+    async def steam_game(self, key):
+        async def load():
+            return steam_payload(await self.get(STEAM + "/api/appdetails", {"appids": key, "l": "english"}), key)
+
+        return await self.cached("steam", key, 7 * DAY, load, required_field="header_art")
+
+    async def steam_header(self, key):
+        chart, _ = self.storage.get("steam-charts", "monthly-releases")
+        if chart:
+            header = next((game.get("header_art") for game in chart["games"] if game["id"] == key), None)
+            if header:
+                return header
+        try:
+            game, _, _ = await self.steam_game(key)
+        except ProviderError:
+            return None
+        return game.get("header_art")
 
     async def game(self, key):
         row = self.storage.game(key)
         if key.isdigit():
-            async def load():
-                return steam_payload(await self.get(STEAM + "/api/appdetails", {"appids": key, "l": "english"}), key)
-
             try:
-                game, age, stale = await self.cached("steam", key, 7 * DAY, load)
+                game, age, stale = await self.steam_game(key)
                 enriched = {"id": key, "name": game["name"], "year": row.get("release_year") if row else None,
                             "source": "Steam", "url": STEAM + "/app/" + key, "updated": age,
                             "stale": stale, "partial": False, "row": row}
+                if game.get("header_art"):
+                    enriched["header_art"] = game["header_art"]
                 if any(tier["text"] for tier in game["tiers"].values()) or not row:
                     return {**enriched, "tiers": game["tiers"]}
             except ProviderError:

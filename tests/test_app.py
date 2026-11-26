@@ -91,6 +91,64 @@ def test_steam_lookup_parse_and_stale_cache(tmp_path):
         assert web.get(path).json()["game"]["stale"]
 
 
+def test_monthly_releases_upgrade_legacy_cache_with_artwork(tmp_path):
+    header = "a" * 40 + "/header.jpg"
+    old_chart = {"month": "2026-10", "games": [{"id": CYBERPUNK, "name": "Cyberpunk 2077", "tier": 1}]}
+    fail, requests = True, []
+
+    def handler(request):
+        requests.append(request.url.path)
+        if fail:
+            return httpx.Response(503)
+        entries = [
+            (["ChartsMonthlyTopReleases", 2026, 9],
+             {"top_combined_app_and_dlc_releases": [{"appid": int(CYBERPUNK), "app_release_rank": 1}]}),
+            (["StoreItem", f"app_{CYBERPUNK}", "default_info"],
+             {"type": 0, "appid": int(CYBERPUNK), "name": "Cyberpunk 2077"}),
+            (["StoreItem", f"app_{CYBERPUNK}", "include_assets"], {"header": header}),
+        ]
+        queries = [{"queryKey": key, "state": {"data": data}} for key, data in entries]
+        data = json.dumps({"renderContext": {"queryData": json.dumps({"queries": queries})}})
+        return httpx.Response(200, text=f'<script id="valve-ssr-data">{data}</script>')
+
+    with client(tmp_path, handler) as web:
+        Storage(tmp_path / "app.sqlite3").put("steam-charts", "monthly-releases", old_chart)
+        chart = "/api/games/monthly-releases"
+        assert web.get(chart).json() == {**old_chart, "stale": True}
+        fail = False
+        fresh = web.get(chart).json()
+        assert fresh["games"][0]["header_art"] == header
+        assert not fresh["stale"]
+        assert web.get(chart).json() == fresh
+        assert web.get(f"/api/games/{CYBERPUNK}/artwork").json() == {"header_art": header}
+        assert requests == ["/charts/", "/charts/"]
+
+
+def test_recent_artwork_refreshes_legacy_steam_metadata(tmp_path):
+    header = "b" * 40 + "/header_alt_assets_2.jpg?t=1234"
+    fixture = copy.deepcopy(STEAM_FIXTURE)
+    fixture[CYBERPUNK]["data"]["header_image"] = (
+        f"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{CYBERPUNK}/{header}"
+    )
+    requests = []
+
+    def handler(request):
+        requests.append(request.url.path)
+        return httpx.Response(200, json=fixture)
+
+    endpoint = f"/api/games/{CYBERPUNK}/artwork"
+    with client(tmp_path, handler) as web:
+        legacy = steam_payload(STEAM_FIXTURE, CYBERPUNK)
+        legacy.pop("header_art")
+        Storage(tmp_path / "app.sqlite3").put("steam", CYBERPUNK, legacy)
+        assert web.get(endpoint).json() == {"header_art": header}
+        assert web.get(endpoint).json() == {"header_art": header}
+        assert requests == ["/api/appdetails"]
+
+    with client(tmp_path, offline=True) as web:
+        assert web.get(endpoint).json() == {"header_art": None}
+
+
 def test_uncatalogued_game_and_unsupported_type(tmp_path):
     def handler(request):
         identifier = request.url.params["appids"]

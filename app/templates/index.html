@@ -1,10 +1,11 @@
 {% macro icon(name) %}<svg class="icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg#{{ name }}"></use></svg>{% endmacro %}
 {% macro skeleton(width='', kind='') %}<span class="skeleton{% if width %} skeleton-{{ width }}{% endif %}{% if kind %} {{ kind }}{% endif %}"></span>{% endmacro %}
-{% macro chart_skeleton(id) %}
+{% macro chart_skeleton(id, artwork=false) %}
   <ul class="game-card-grid" id="{{ id }}" aria-hidden="true">
     {% for width in ['wide', 'long', 'medium'] %}
-      <li class="panel game-card">
-        <div class="skeleton-stack">{{ skeleton(width) }}{{ skeleton('short', 'skeleton-small') }}</div>
+      <li class="panel game-card{% if artwork %} release-card{% endif %}">
+        {% if artwork %}{{ skeleton(kind='release-art') }}{% endif %}
+        <div class="game-card-body"><div class="skeleton-stack">{{ skeleton(width) }}{{ skeleton('short', 'skeleton-small') }}</div></div>
       </li>
     {% endfor %}
   </ul>
@@ -32,7 +33,7 @@
   <link rel="stylesheet" href="/static/styles.css">
   <script src="/static/app.js" defer></script>
 </head>
-<body data-game="{{ game_key }}" data-page="{{ page }}">
+<body data-game="{{ game_key }}" data-page="{{ page }}"{% if offline %} data-offline{% endif %}>
   <a class="skip" href="#main">Skip to content</a>
   <header class="top">
     <div class="top-inner container">
@@ -50,23 +51,25 @@
       <section class="hero panel">
         <p class="eyebrow">Self-hosted · Runs on your hardware</p>
         <h1>Can your PC run it?</h1>
-        <p class="intro">Check game requirements and see the FPS you can expect on your own hardware.</p>
+        <p class="intro">Check game requirements and see the FPS you can expect on your PC.</p>
         <form class="search" id="search-form" role="search">
           <label class="visually-hidden" for="game-search">Game title or Steam link</label>
           <div class="search-field">
             {{ icon('search') }}
-            <input type="search" id="game-search" name="q" placeholder="Search a game or paste a Steam link" maxlength="400" autocomplete="off" aria-keyshortcuts="/" aria-controls="search-results" required>
+            <input type="search" id="game-search" name="q" placeholder="Game title or Steam link" maxlength="400" autocomplete="off" aria-keyshortcuts="/" aria-controls="search-results" required>
             <kbd aria-hidden="true">/</kbd>
           </div>
           <button type="submit" class="primary">Search {{ icon('right') }}</button>
         </form>
         <div id="search-status" class="search-status" aria-live="polite"></div>
-        <ul id="search-results" class="search-results" aria-label="Game results" hidden></ul>
-        <ul id="search-skeleton" class="search-results" aria-hidden="true" hidden>
-          {% for width in ['medium', 'wide', 'short'] %}
-            <li class="search-skeleton-row">{{ skeleton(width) }}{{ skeleton('tiny', 'skeleton-small') }}</li>
-          {% endfor %}
-        </ul>
+        <div id="search-options" class="motion-disclosure" hidden inert>
+          <ul id="search-results" class="search-results" aria-label="Game results" hidden></ul>
+          <ul id="search-skeleton" class="search-results" aria-hidden="true" hidden>
+            {% for width in ['medium', 'wide', 'short'] %}
+              <li class="search-skeleton-row">{{ skeleton(width) }}{{ skeleton('tiny', 'skeleton-small') }}</li>
+            {% endfor %}
+          </ul>
+        </div>
       </section>
       <section class="panel hardware-summary" aria-labelledby="hardware-heading">
         <span class="hardware-icon">{{ icon('cpu') }}</span>
@@ -79,16 +82,21 @@
         </div>
         <a href="/my-pc" class="button secondary">View hardware {{ icon('right') }}</a>
       </section>
-      <section aria-labelledby="recent-games-heading">
-        <h2 id="recent-games-heading">Recent searches</h2>
-        <p class="game-list-status" id="recent-games-empty">Games you look up will appear here.</p>
+      <section id="recent-games-section" aria-labelledby="recent-games-heading" hidden>
+        <div class="recent-heading">
+          <h2 id="recent-games-heading">Recent searches</h2>
+          <button id="recent-games-toggle" type="button" aria-expanded="false" aria-controls="recent-games-more" hidden><span></span>{{ icon('chevron') }}</button>
+        </div>
         <ul class="game-card-grid" id="recent-games" hidden></ul>
+        <div id="recent-games-more" class="motion-disclosure" hidden inert>
+          <ul class="game-card-grid" aria-label="More recent searches" hidden></ul>
+        </div>
       </section>
       <section aria-labelledby="monthly-releases-heading">
         <h2 id="monthly-releases-heading">Top new releases on Steam</h2>
         <p class="game-list-status visually-hidden" id="monthly-releases-status" role="status">Loading Steam’s monthly chart…</p>
-        {{ chart_skeleton('monthly-releases-skeleton') }}
-        <ul class="game-card-grid" id="monthly-releases" hidden></ul>
+        {{ chart_skeleton('monthly-releases-skeleton', not offline) }}
+        <div id="monthly-releases" class="release-groups" hidden></div>
       </section>
       <section aria-labelledby="popular-games-heading">
         <h2 id="popular-games-heading">Most played on Steam</h2>
@@ -97,7 +105,20 @@
         <ol class="game-card-grid" id="popular-games" hidden></ol>
       </section>
     {% elif page == '/my-pc' %}
-      <div class="page-heading"><div><h1>My PC</h1><p>Choose the hardware and drive to evaluate.</p></div><button class="secondary" id="rescan" type="button">{{ icon('refresh') }} Rescan</button></div>
+      <div class="page-heading"><div><h1>My PC</h1><p>See what’s detected and choose what to use for game checks.</p></div><button class="secondary" id="rescan" type="button">{{ icon('refresh') }} Rescan</button></div>
+      <section class="panel section-card evaluation-profile" aria-labelledby="profile-heading">
+        <div class="section-heading">
+          <h2 id="profile-heading">Used for game checks</h2>
+          <a href="#drive-heading" id="edit-hardware" class="text-link" hidden>Edit setup {{ icon('chevron') }}</a>
+        </div>
+        <div id="profile-skeleton" class="profile-grid" aria-hidden="true">
+          {% for width in ['long', 'wide', 'short'] %}
+            <div class="skeleton-stack">{{ skeleton('compact', 'skeleton-small') }}{{ skeleton(width) }}</div>
+          {% endfor %}
+        </div>
+        <dl id="active-profile" class="profile-grid" hidden></dl>
+        <p id="profile-unavailable" hidden>Game check settings are unavailable.</p>
+      </section>
       <section aria-labelledby="detected-heading" id="pc-panel">
         <div class="section-heading bare"><h2 id="detected-heading">Detected hardware</h2><span id="scan-state" class="visually-hidden" role="status">Scanning…</span></div>
         <p id="pc-status" class="status-message" role="status"></p>
@@ -133,8 +154,8 @@
         </div>
         <form id="hardware-form" hidden>
           <section class="panel section-card" aria-labelledby="drive-heading">
-            <h2 id="drive-heading">Install drive</h2>
-            <p id="drive-help">Storage requirements are checked against the drive you pick.</p>
+            <h2 id="drive-heading" tabindex="-1">Install drive</h2>
+            <p id="drive-help">Choose the drive to check for space and storage type.</p>
             <div id="drive-options" class="drive-grid" role="group" aria-labelledby="drive-heading" aria-describedby="drive-help"></div>
           </section>
           <section class="panel section-card" aria-labelledby="override-heading">
@@ -146,6 +167,7 @@
               <label><span>GPU model override</span><input id="gpu-override" maxlength="160" placeholder="Use selected GPU"></label>
             </div>
             <div class="actions"><button type="submit" class="primary">Save hardware</button><button type="button" class="secondary" id="reset">Reset overrides</button><a href="/" class="text-link" id="hardware-return"><span>Find a game</span>{{ icon('right') }}</a></div>
+            <p id="hardware-save-status" class="status-message" role="status"></p>
           </section>
         </form>
       </section>
@@ -163,14 +185,13 @@
         <dl id="services" class="settings-specs" hidden></dl>
       </section>
     {% else %}
-      <div class="game-heading">
+      <div class="game-heading" id="game-heading">
         <a href="/" class="back">{{ icon('left') }} All games</a>
         <div class="page-heading">
           <div>
             <h1 id="game-title"><span class="visually-hidden">Loading game…</span><span aria-hidden="true">{{ skeleton(kind='skeleton-title') }}</span></h1>
             <div id="game-source" class="game-source" role="status"><span aria-hidden="true">{{ skeleton('wide-label') }}</span></div>
           </div>
-          <a href="/my-pc?game={{ game_key }}" class="button secondary">Change hardware {{ icon('right') }}</a>
         </div>
       </div>
       <div id="game-skeleton" aria-hidden="true">
@@ -178,6 +199,9 @@
           <div class="result-top">
             {{ skeleton(kind='skeleton-icon') }}
             <div class="skeleton-stack">{{ skeleton('medium', 'skeleton-heading') }}{{ skeleton('wide') }}</div>
+          </div>
+          <div class="result-performance skeleton-stack">
+            {{ skeleton('label', 'skeleton-heading') }}{{ skeleton('wide') }}{{ skeleton('short') }}
           </div>
         </div>
         <div class="verdicts">
@@ -207,10 +231,19 @@
       <div id="game-content" hidden>
         <section id="game-summary" class="panel result-summary" aria-labelledby="result-title">
           <div class="result-top">
-            <span id="result-icon" class="hardware-icon"></span>
-            <div><h2 id="result-title"></h2><p id="result-description"></p></div>
+            <span id="result-icon" class="hardware-icon" aria-hidden="true"></span>
+            <div>
+              <h2 id="result-title"></h2>
+              <p id="result-description"></p>
+              <ul id="result-shortfalls" aria-label="Components below requirements" hidden></ul>
+            </div>
           </div>
-          <div id="best-preset" class="best-preset" hidden></div>
+          <div class="result-performance">
+            <div id="best-preset">
+              <p class="preset-note">Loading FPS…</p>
+            </div>
+            <a class="compare-presets" href="#fps-heading">Compare presets {{ icon('chevron') }}</a>
+          </div>
         </section>
         <div id="verdicts" class="verdicts"></div>
         <section class="panel table-panel" aria-labelledby="requirements-heading">
@@ -220,7 +253,7 @@
         </section>
         <section id="fps-panel" class="panel table-panel" aria-labelledby="fps-heading">
           <div class="section-heading">
-            <div><h2 id="fps-heading">Expected FPS</h2><p>By resolution and graphics preset.</p></div>
+            <div><h2 id="fps-heading" tabindex="-1">Expected FPS</h2><p id="fps-status" role="status">By resolution and graphics preset.</p></div>
             <fieldset id="resolution" class="segmented">
               <legend class="visually-hidden">Resolution</legend>
               {% for value in ['1080p', '1440p', '4K'] %}
@@ -229,7 +262,6 @@
             </fieldset>
           </div>
           <ul class="fps-legend" aria-label="Frame rate guide"><li class="pass">60+ smooth</li><li class="unknown">30–59 playable</li><li class="fail">Under 30 choppy</li></ul>
-          <div id="fps-status" class="visually-hidden" role="status"></div>
           <div id="fps-results" aria-live="polite"></div>
         </section>
         {% if groq_enabled %}
@@ -244,7 +276,7 @@
                       <circle cx="12" cy="12" r="9"></circle><path d="M12 11v5m0-8h.01"></path>
                     </svg>
                   </button>
-                  <div id="explanation-help" class="explanation-help" hidden>
+                  <div id="explanation-help" class="explanation-help motion-popover" hidden inert>
                     <div class="explanation-help-card">
                       <p>Groq uses the game title, your selected PC specs, and available requirements and compatibility checks to estimate FPS by resolution and preset.</p>
                       <p>App FPS figures and publisher FPS targets are excluded.</p>
