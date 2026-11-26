@@ -1,0 +1,9 @@
+.venv/
+.venv312/
+.runtime/
+.uv-cache/
+.smoke/
+node_modules/
+__pycache__/
+.pytest_cache/
+.env

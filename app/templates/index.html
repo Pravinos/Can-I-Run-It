@@ -1,0 +1,283 @@
+{% macro icon(name) %}<svg class="icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg#{{ name }}"></use></svg>{% endmacro %}
+{% macro skeleton(width='', kind='') %}<span class="skeleton{% if width %} skeleton-{{ width }}{% endif %}{% if kind %} {{ kind }}{% endif %}"></span>{% endmacro %}
+{% macro chart_skeleton(id) %}
+  <ul class="game-card-grid" id="{{ id }}" aria-hidden="true">
+    {% for width in ['wide', 'long', 'medium'] %}
+      <li class="panel game-card">
+        <div class="skeleton-stack">{{ skeleton(width) }}{{ skeleton('short', 'skeleton-small') }}</div>
+      </li>
+    {% endfor %}
+  </ul>
+{% endmacro %}
+{% macro settings_skeleton(id, rows) %}
+  <div class="settings-specs" id="{{ id }}" aria-hidden="true">
+    {% for width in rows %}
+      <div>
+        {{ skeleton('label') }}
+        <div class="skeleton-stack">
+          {{ skeleton(width) }}
+          {% if rows|length > 2 %}{{ skeleton('short', 'skeleton-small') }}{% endif %}
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+{% endmacro %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>{{ 'My PC · ' if page == '/my-pc' else 'Settings · ' if page == '/settings' else '' }}Can I Run It?</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body data-game="{{ game_key }}" data-page="{{ page }}">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <div class="top-inner container">
+      <a class="brand" href="/" aria-label="Can I Run It? Home"><span class="brand-icon">{{ icon('bolt') }}</span>Can I Run It?</a>
+      <nav aria-label="Main navigation">
+        <a href="/" {% if page == '/' %}aria-current="page"{% elif game_key %}aria-current="location"{% endif %}>Games</a>
+        <a href="/my-pc" {% if page == '/my-pc' %}aria-current="page"{% endif %}>My PC</a>
+        <a href="/settings" {% if page == '/settings' %}aria-current="page"{% endif %}>Settings</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="layout container {{ 'home' if page == '/' else 'game' if game_key else 'dashboard' }}" tabindex="-1">
+    {% if page == '/' %}
+      <section class="hero panel">
+        <p class="eyebrow">Self-hosted · Runs on your hardware</p>
+        <h1>Can your PC run it?</h1>
+        <p class="intro">Check game requirements and see the FPS you can expect on your own hardware.</p>
+        <form class="search" id="search-form" role="search">
+          <label class="visually-hidden" for="game-search">Game title or Steam link</label>
+          <div class="search-field">
+            {{ icon('search') }}
+            <input type="search" id="game-search" name="q" placeholder="Search a game or paste a Steam link" maxlength="400" autocomplete="off" aria-keyshortcuts="/" aria-controls="search-results" required>
+            <kbd aria-hidden="true">/</kbd>
+          </div>
+          <button type="submit" class="primary">Search {{ icon('right') }}</button>
+        </form>
+        <div id="search-status" class="search-status" aria-live="polite"></div>
+        <ul id="search-results" class="search-results" aria-label="Game results" hidden></ul>
+        <ul id="search-skeleton" class="search-results" aria-hidden="true" hidden>
+          {% for width in ['medium', 'wide', 'short'] %}
+            <li class="search-skeleton-row">{{ skeleton(width) }}{{ skeleton('tiny', 'skeleton-small') }}</li>
+          {% endfor %}
+        </ul>
+      </section>
+      <section class="panel hardware-summary" aria-labelledby="hardware-heading">
+        <span class="hardware-icon">{{ icon('cpu') }}</span>
+        <div class="hardware-summary-body">
+          <h2 id="hardware-heading">Your PC</h2>
+          <div id="summary" role="status">
+            <span class="visually-hidden">Reading your hardware…</span>
+            <span class="skeleton-chips" aria-hidden="true">{{ skeleton('label') }}{{ skeleton('label') }}{{ skeleton('compact') }}</span>
+          </div>
+        </div>
+        <a href="/my-pc" class="button secondary">View hardware {{ icon('right') }}</a>
+      </section>
+      <section aria-labelledby="recent-games-heading">
+        <h2 id="recent-games-heading">Recent searches</h2>
+        <p class="game-list-status" id="recent-games-empty">Games you look up will appear here.</p>
+        <ul class="game-card-grid" id="recent-games" hidden></ul>
+      </section>
+      <section aria-labelledby="monthly-releases-heading">
+        <h2 id="monthly-releases-heading">Top new releases on Steam</h2>
+        <p class="game-list-status visually-hidden" id="monthly-releases-status" role="status">Loading Steam’s monthly chart…</p>
+        {{ chart_skeleton('monthly-releases-skeleton') }}
+        <ul class="game-card-grid" id="monthly-releases" hidden></ul>
+      </section>
+      <section aria-labelledby="popular-games-heading">
+        <h2 id="popular-games-heading">Most played on Steam</h2>
+        <p class="game-list-status visually-hidden" id="popular-games-status" role="status">Loading Steam recommendations…</p>
+        {{ chart_skeleton('popular-games-skeleton') }}
+        <ol class="game-card-grid" id="popular-games" hidden></ol>
+      </section>
+    {% elif page == '/my-pc' %}
+      <div class="page-heading"><div><h1>My PC</h1><p>Choose the hardware and drive to evaluate.</p></div><button class="secondary" id="rescan" type="button">{{ icon('refresh') }} Rescan</button></div>
+      <section aria-labelledby="detected-heading" id="pc-panel">
+        <div class="section-heading bare"><h2 id="detected-heading">Detected hardware</h2><span id="scan-state" class="visually-hidden" role="status">Scanning…</span></div>
+        <p id="pc-status" class="status-message" role="status"></p>
+        <div id="inventory-skeleton" aria-hidden="true" class="spec-grid">
+          {% for width in ['wide', 'long', 'medium', 'medium'] %}
+            <div class="panel spec-card">
+              {{ skeleton(kind='skeleton-icon') }}
+              <div class="skeleton-stack">{{ skeleton('compact', 'skeleton-small') }}{{ skeleton(width) }}</div>
+            </div>
+          {% endfor %}
+        </div>
+        <dl id="inventory" class="spec-grid" hidden></dl>
+        <div id="hardware-form-skeleton" aria-hidden="true">
+          <div class="panel section-card">
+            {{ skeleton('label', 'skeleton-heading') }}
+            <div class="drive-grid">
+              {% for _ in range(2) %}
+                <div class="drive-option">
+                  {{ skeleton(kind='skeleton-radio') }}
+                  <div class="skeleton-stack">{{ skeleton('tiny') }}{{ skeleton('compact', 'skeleton-small') }}</div>
+                </div>
+              {% endfor %}
+            </div>
+          </div>
+          <div class="panel section-card">
+            {{ skeleton('wide-label', 'skeleton-heading') }}
+            <div class="form-grid">
+              {% for _ in range(3) %}
+                <div class="skeleton-stack">{{ skeleton('label', 'skeleton-small') }}{{ skeleton(kind='skeleton-input') }}</div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+        <form id="hardware-form" hidden>
+          <section class="panel section-card" aria-labelledby="drive-heading">
+            <h2 id="drive-heading">Install drive</h2>
+            <p id="drive-help">Storage requirements are checked against the drive you pick.</p>
+            <div id="drive-options" class="drive-grid" role="group" aria-labelledby="drive-heading" aria-describedby="drive-help"></div>
+          </section>
+          <section class="panel section-card" aria-labelledby="override-heading">
+            <h2 id="override-heading">Evaluation &amp; overrides</h2>
+            <p>Compare against a different CPU or GPU before an upgrade.</p>
+            <div class="form-grid">
+              <label><span>Evaluation GPU</span><span class="select-field"><select id="gpu-select"></select>{{ icon('chevron') }}</span></label>
+              <label><span>CPU model override</span><input id="cpu-override" maxlength="160" placeholder="Use detected CPU"></label>
+              <label><span>GPU model override</span><input id="gpu-override" maxlength="160" placeholder="Use selected GPU"></label>
+            </div>
+            <div class="actions"><button type="submit" class="primary">Save hardware</button><button type="button" class="secondary" id="reset">Reset overrides</button><a href="/" class="text-link" id="hardware-return"><span>Find a game</span>{{ icon('right') }}</a></div>
+          </section>
+        </form>
+      </section>
+    {% elif page == '/settings' %}
+      <div class="page-heading"><div><h1>Settings</h1><p>Manage data sources and check Groq availability.</p></div><button class="primary" id="refresh" type="button">{{ icon('refresh') }} Refresh data</button></div>
+      <section class="panel settings-panel" aria-labelledby="sources-heading">
+        <div class="section-heading"><h2 id="sources-heading">Data sources</h2></div>
+        {{ settings_skeleton('sources-skeleton', ['medium', 'wide', 'short', 'medium']) }}
+        <dl id="sources" class="settings-specs" hidden></dl>
+        <p id="settings-status" class="status-message visually-hidden" role="status">Loading data sources and app services…</p>
+      </section>
+      <section class="panel section-card" aria-labelledby="services-heading">
+        <h2 id="services-heading">App services</h2>
+        {{ settings_skeleton('services-skeleton', ['medium', 'medium']) }}
+        <dl id="services" class="settings-specs" hidden></dl>
+      </section>
+    {% else %}
+      <div class="game-heading">
+        <a href="/" class="back">{{ icon('left') }} All games</a>
+        <div class="page-heading">
+          <div>
+            <h1 id="game-title"><span class="visually-hidden">Loading game…</span><span aria-hidden="true">{{ skeleton(kind='skeleton-title') }}</span></h1>
+            <div id="game-source" class="game-source" role="status"><span aria-hidden="true">{{ skeleton('wide-label') }}</span></div>
+          </div>
+          <a href="/my-pc?game={{ game_key }}" class="button secondary">Change hardware {{ icon('right') }}</a>
+        </div>
+      </div>
+      <div id="game-skeleton" aria-hidden="true">
+        <div class="panel result-summary">
+          <div class="result-top">
+            {{ skeleton(kind='skeleton-icon') }}
+            <div class="skeleton-stack">{{ skeleton('medium', 'skeleton-heading') }}{{ skeleton('wide') }}</div>
+          </div>
+        </div>
+        <div class="verdicts">
+          {% for _ in range(2) %}
+            <div class="panel verdict skeleton-stack">
+              <div class="section-heading">{{ skeleton('short', 'skeleton-heading') }}{{ skeleton('short') }}</div>
+              {{ skeleton(kind='skeleton-small') }}{{ skeleton('medium') }}
+            </div>
+          {% endfor %}
+        </div>
+        <div class="panel table-panel">
+          <div class="section-heading">{{ skeleton('label', 'skeleton-heading') }}</div>
+          <table class="requirements">
+            <tbody>
+              {% for _ in range(3) %}
+                <tr>
+                  <th>{{ skeleton('wide') }}</th>
+                  <td data-label="Your PC">{{ skeleton('wide') }}</td>
+                  <td>{{ skeleton('long') }}</td>
+                  <td>{{ skeleton('wide') }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div id="game-content" hidden>
+        <section id="game-summary" class="panel result-summary" aria-labelledby="result-title">
+          <div class="result-top">
+            <span id="result-icon" class="hardware-icon"></span>
+            <div><h2 id="result-title"></h2><p id="result-description"></p></div>
+          </div>
+          <div id="best-preset" class="best-preset" hidden></div>
+        </section>
+        <div id="verdicts" class="verdicts"></div>
+        <section class="panel table-panel" aria-labelledby="requirements-heading">
+          <div class="section-heading"><h2 id="requirements-heading">Requirements</h2><span class="section-meta">Your PC vs the game</span></div>
+          <div id="rankings-status" class="visually-hidden" role="status"></div>
+          <div id="requirements"></div>
+        </section>
+        <section id="fps-panel" class="panel table-panel" aria-labelledby="fps-heading">
+          <div class="section-heading">
+            <div><h2 id="fps-heading">Expected FPS</h2><p>By resolution and graphics preset.</p></div>
+            <fieldset id="resolution" class="segmented">
+              <legend class="visually-hidden">Resolution</legend>
+              {% for value in ['1080p', '1440p', '4K'] %}
+              <label><input name="resolution" type="radio" value="{{ value }}"{% if loop.first %} checked{% endif %}><span>{{ value }}</span></label>
+              {% endfor %}
+            </fieldset>
+          </div>
+          <ul class="fps-legend" aria-label="Frame rate guide"><li class="pass">60+ smooth</li><li class="unknown">30–59 playable</li><li class="fail">Under 30 choppy</li></ul>
+          <div id="fps-status" class="visually-hidden" role="status"></div>
+          <div id="fps-results" aria-live="polite"></div>
+        </section>
+        {% if groq_enabled %}
+          <section id="explanation-panel" class="panel explanation" aria-labelledby="explain-heading">
+            <div class="section-heading">
+              <div class="explanation-heading">
+                <h2 id="explain-heading">Result explanation</h2>
+                <div class="explanation-info-anchor">
+                  <button type="button" id="explanation-info" aria-label="How the AI explanation works"
+                          aria-expanded="false" aria-controls="explanation-help">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                      <circle cx="12" cy="12" r="9"></circle><path d="M12 11v5m0-8h.01"></path>
+                    </svg>
+                  </button>
+                  <div id="explanation-help" class="explanation-help" hidden>
+                    <div class="explanation-help-card">
+                      <p>Groq uses the game title, your selected PC specs, and available requirements and compatibility checks to estimate FPS by resolution and preset.</p>
+                      <p>App FPS figures and publisher FPS targets are excluded.</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <button type="button" class="secondary" id="explain">Explain results</button>
+            </div>
+            <div id="explanation-status" class="status-message" role="status"></div>
+            <div id="explanation-skeleton" class="explanation-result" aria-hidden="true" hidden>
+              <div class="skeleton-stack">{{ skeleton('long') }}{{ skeleton('wide') }}</div>
+              <div class="estimate-recommendation skeleton-stack">{{ skeleton('medium', 'skeleton-heading') }}{{ skeleton('wide') }}</div>
+              <table class="estimate-matrix">
+                <tbody>
+                  {% for _ in range(5) %}
+                    <tr>{% for _ in range(4) %}<td>{{ skeleton('medium') }}</td>{% endfor %}</tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            <div id="explanation" class="explanation-result" hidden></div>
+          </section>
+        {% endif %}
+      </div>
+    {% endif %}
+  </main>
+  {% if not game_key %}
+    <footer class="footer container">
+      {% if page == '/' %}<span id="catalog-summary">Catalog · PCGameBenchmarks</span><span id="catalog-skeleton" aria-hidden="true">{{ skeleton('label', 'skeleton-small') }}</span><a href="/settings">Manage data</a>
+      {% elif page == '/my-pc' %}Hardware is scanned on the machine running this app.
+      {% else %}<a href="/">Back to games</a>{% endif %}
+    </footer>
+  {% endif %}
+</body>
+</html>

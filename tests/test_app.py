@@ -1,0 +1,518 @@
+import copy
+import json
+import sqlite3
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.compatibility import GIB, cpu_identity, evaluate, gpu_identity, parse
+from app.hardware import _unique_pci_adapters, selected_profile
+from app.main import ORIGIN, ROOT, Suggestion, create_app, validate_suggestions
+from app.offline_data import cpu_rendering_scores, reference_scores
+from app.providers import Providers, csv_fps, measured_rows, steam_payload
+from app.storage import Storage
+
+HEADERS = {"X-Requested-With": "CanIRunIt", "Origin": ORIGIN}
+CYBERPUNK = "1091500"
+GPU = {"id": "nvidia", "name": "NVIDIA GeForce RTX 4060", "vram": 8 * GIB, "dx12": True}
+PROFILE = {"cpu": "AMD Ryzen 5 1600 Six-Core Processor", "gpu": GPU,
+           "ram": 32 * GIB, "arch": "64-bit", "os": "Windows 11 Pro",
+           "drive": {"id": "C:", "free": 100 * GIB, "media": "SSD"}}
+INVENTORY = {**PROFILE, "errors": [], "gpus": [GPU, {"id": "igpu", "name": "Radeon 780M", "vram": 0}],
+             "drives": [PROFILE["drive"], {"id": "D:", "free": 200 * GIB, "media": "HDD"}]}
+STEAM_FIXTURE = json.loads((Path(__file__).parent / "fixtures/cyberpunk-requirements.json").read_bytes())
+
+
+def client(tmp_path, handler=None, groq_key="", offline=False):
+    transport = httpx.MockTransport(handler) if handler else None
+    app = create_app(tmp_path / "app.sqlite3", transport, scanner=lambda: copy.deepcopy(INVENTORY),
+                     groq_key=groq_key, offline=offline)
+    return TestClient(app, base_url=ORIGIN, headers=HEADERS)
+
+
+def use_gpu(web):
+    response = web.put("/api/pc", json={"gpu_id": "nvidia", "drive_id": "C:"})
+    assert response.status_code == 200, response.text
+
+
+def test_offline_search_permissions_and_hardware(tmp_path):
+    with client(tmp_path, offline=True) as web:
+        page = web.get("/")
+        assert page.status_code == 200 and "Can your PC run it?" in page.text
+        assert web.get("/", headers={"host": "other.example"}).status_code == 400
+        assert web.get("/api/pc", headers={"origin": "https://other.example"}).status_code == 403
+        assert web.post("/api/pc/rescan", headers={"origin": "null"}).status_code == 403
+        automatic = web.get("/api/pc").json()["profile"]
+        assert automatic["gpu"]["id"] == "nvidia"
+        assert automatic["gpu_selection"] == "automatic"
+        use_gpu(web)
+        assert web.post("/api/pc/rescan").json()["profile"]["gpu"]["id"] == "nvidia"
+        chosen = web.put("/api/pc", json={"gpu_id": "igpu", "drive_id": "D:", "cpu_override": "Ryzen 5 7600"}).json()
+        assert chosen["profile"]["gpu"]["id"] == "igpu"
+        assert chosen["profile"]["gpu_selection"] == "manual"
+        assert chosen["profile"]["drive"]["id"] == "D:"
+        assert chosen["profile"]["cpu"] == "Ryzen 5 7600"
+        matches = web.get("/api/games", params={"q": "Cyberpunk 2077"}).json()
+        assert matches[0] == {"id": CYBERPUNK, "name": "Cyberpunk 2077", "year": 2020}
+        path = f"/api/games/{CYBERPUNK}"
+        game = web.get(path + "/compatibility").json()
+        assert game["game"]["partial"] is True
+        assert game["tiers"]["minimum"]["status"] != "pass"
+        use_gpu(web)
+        rows = web.get(path + "/fps").json()
+        assert [row["status"] for row in rows] == ["estimated"] * 4
+        assert rows[2]["source"] == "PCGameBenchmarks"
+        assert web.get(path + "/fps?resolution=1440p").json()[2]["fps"] < rows[2]["fps"]
+
+
+def test_steam_lookup_parse_and_stale_cache(tmp_path):
+    fail = False
+
+    def handler(request):
+        assert request.url.host == "store.steampowered.com"
+        assert request.url.params["appids"] == CYBERPUNK
+        return httpx.Response(503) if fail else httpx.Response(200, json=STEAM_FIXTURE)
+
+    with client(tmp_path, handler) as web:
+        route = "/api/games/resolve/steam"
+        url = f"https://store.steampowered.com/app/{CYBERPUNK}/Cyberpunk_2077/"
+        assert web.get(route, params={"url": url}).json()["id"] == CYBERPUNK
+        assert web.get(route, params={"url": "https://localhost/app/9/"}).status_code == 422
+        path = f"/api/games/{CYBERPUNK}/compatibility"
+        game = web.get(path).json()["game"]
+        assert not game["partial"]
+        assert game["tiers"]["minimum"]["fields"]["ram"] == "12 GB RAM"
+        assert game["tiers"]["recommended"]["fields"]["ram"] == "16 GB RAM"
+        with sqlite3.connect(tmp_path / "app.sqlite3") as db:
+            db.execute("UPDATE records SET updated=1 WHERE namespace='steam'")
+        fail = True
+        assert web.get(path).json()["game"]["stale"]
+
+
+def test_uncatalogued_game_and_unsupported_type(tmp_path):
+    def handler(request):
+        identifier = request.url.params["appids"]
+        return httpx.Response(200, json={identifier: {"success": True, "data": {
+            "steam_appid": int(identifier), "type": "dlc" if identifier == "4000000001" else "game",
+            "name": "New Game", "pc_requirements": {"minimum": "<li>Memory: 4 GB RAM</li>"}}}})
+
+    with client(tmp_path, handler) as web:
+        path = "/api/games/resolve/steam"
+        url = "https://store.steampowered.com/app/"
+        assert web.get(path, params={"url": url + "4000000000/"}).json()["name"] == "New Game"
+        assert "not a game" in web.get(path, params={"url": url + "4000000001/"}).json()["detail"]
+
+
+def test_catalog_import_validation_preserves_last_good(tmp_path):
+    storage = Storage(tmp_path / "catalog.db")
+    storage.initialize()
+    catalog = (ROOT / "data/games.csv").read_bytes()
+    record = storage.import_catalog(catalog, "snapshot")
+    assert record["games"] > 16000
+    with pytest.raises(ValueError):
+        storage.import_catalog(b"name,x\nBroken", "invalid")
+    assert storage.game(CYBERPUNK)["name"] == "Cyberpunk 2077"
+
+
+def test_fresh_server_scans_its_own_pc(tmp_path):
+    database = tmp_path / "portable.sqlite3"
+    storage = Storage(database)
+    storage.initialize()
+    storage.put("hardware", "scan-v2", {"cpu": "A different PC"})
+    calls = []
+
+    def check(scanner_cpu, previous_calls):
+        def scanner():
+            calls.append(scanner_cpu)
+            return {**INVENTORY, "cpu": scanner_cpu}
+
+        app = create_app(database, scanner=scanner, offline=True)
+        with TestClient(app, base_url=ORIGIN, headers=HEADERS) as web:
+            for _ in range(2):
+                assert web.get("/api/pc").json()["profile"]["cpu"] == scanner_cpu
+            assert len(calls) == previous_calls + 1
+            assert web.post("/api/pc/rescan").json()["profile"]["cpu"] == scanner_cpu
+            assert len(calls) == previous_calls + 2
+
+    check("AMD Ryzen 5 5600", 0)
+    check("Intel Core i7-12700", 2)
+
+
+@pytest.mark.parametrize(("cpu", "graphics"), [
+    ("Dual Core 3.0 GHz+", "2GB VRAM / DirectX 10+ support"),
+    ("4-core processor @ 3200 MHz", "DirectX 11 and 4 GB of dedicated video memory"),
+    ("3.2 GHz", "4 GiB VRAM"),
+    ("Quad-core CPU", "DirectX 12"),
+])
+def test_generic_requirements_pass_from_detected_hardware(cpu, graphics):
+    gpu = {**GPU, "dx10": True, "dx11": True}
+    inventory = {**INVENTORY, "cpu_cores": 6, "cpu_clock_mhz": 3500, "gpus": [gpu]}
+    profile = selected_profile(inventory, {})
+    tier = parse(f"Processor: {cpu}<br>Graphics: {graphics}")
+    result = evaluate(tier, profile, {})
+    assert result["status"] == "pass"
+    assert all(row["reason"] and not row["approximate"] for row in result["rows"])
+    assert evaluate(tier, profile, {}, partial=True)["status"] == "unknown"
+
+
+def test_generic_requirements_fail_or_remain_unknown_based_on_available_specs():
+    tier = parse("CPU: Dual Core 2.4 GHz<br>Graphics: 2 GB VRAM / DirectX 10+ support")
+    insufficient = {**PROFILE, "cpu_cores": 1, "gpu": {**GPU, "vram": 1 * GIB}}
+    assert [row["status"] for row in evaluate(tier, insufficient, {})["rows"]] == ["fail", "fail"]
+
+    unknown = {**PROFILE, "cpu_cores": 6, "gpu": {**GPU, "dx11": False}}
+    assert evaluate(tier, unknown, {})["status"] == "unknown"
+    assert evaluate(parse("DirectX: Version 10"), unknown, {})["status"] == "unknown"
+    unsupported = {**unknown, "gpu": {**unknown["gpu"], "dx10": False}}
+    assert evaluate(parse("DirectX: Version 10"), unsupported, {})["status"] == "fail"
+
+    inventory = {**INVENTORY, "cpu_cores": 6, "cpu_clock_mhz": 3500, "gpus": [{**GPU, "dx11": True}]}
+    overridden = selected_profile(inventory, {"cpu_override": "Unknown CPU", "gpu_override": "Unknown GPU"})
+    assert [row["status"] for row in evaluate(tier, overridden, {})["rows"]] == ["unknown", "unknown"]
+    assert evaluate(tier, selected_profile(inventory, {}), {})["status"] == "pass"
+
+    ambiguous = parse("CPU: Dual Core 2.4 GHz with AVX2<br>Graphics: 2 GB VRAM or DirectX 10 support")
+    assert [row["status"] for row in evaluate(ambiguous, selected_profile(inventory, {}), {})["rows"]] == [
+        "unknown", "unknown",
+    ]
+
+
+def test_compatibility_alternatives_and_drive():
+    requirements = steam_payload(STEAM_FIXTURE, CYBERPUNK)["tiers"]["minimum"]
+    without_gpu = evaluate(requirements, {**PROFILE, "gpu": None}, {})
+    assert {row["key"]: row["status"] for row in without_gpu["rows"]}["gpu"] == "unknown"
+    profile = {**PROFILE, "gpu": {"name": "Arc A380", "vram": 6 * GIB, "dx12": True}}
+    result = evaluate(requirements, profile, {})
+    assert result["status"] == "pass"
+    statuses = {row["key"]: row["status"] for row in result["rows"]}
+    assert statuses["gpu"] == "pass" and "vram" not in statuses
+    low = {**profile, "ram": 8 * GIB, "drive": {"id": "D:", "free": 50 * GIB, "media": "HDD"}}
+    rows = {row["key"]: row["status"] for row in evaluate(requirements, low, {})["rows"]}
+    assert rows["ram"] == rows["storage"] == rows["notes"] == "fail"
+    assert evaluate(requirements, {**profile, "os": "Windows 7"}, {})["status"] == "fail"
+    unknown = {**profile, "gpu": {**profile["gpu"], "dx12": None}}
+    assert evaluate(requirements, unknown, {})["status"] == "unknown"
+
+
+@pytest.mark.parametrize(("cpu", "minimum", "recommended"), [
+    ("AMD Ryzen 5 5600 6-Core Processor", "pass", "fail"),
+    ("12th Gen Intel(R) Core(TM) i7-12700", "pass", "pass"),
+    ("AMD Ryzen 9 9950X 16-Core Processor", "pass", "pass"),
+    ("11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz", "pass", "fail"),
+    ("AMD Ryzen Z1 Extreme", "pass", "fail"),
+    ("Intel(R) Processor N100", "fail", "fail"),
+    ("Intel Core i7-999999", "unknown", "unknown"),
+])
+def test_cyberpunk_cpu_comparison_across_pcs(cpu, minimum, recommended):
+    rankings = {"offline": reference_scores(), "cpu_rendering": cpu_rendering_scores()}
+    tiers = steam_payload(STEAM_FIXTURE, CYBERPUNK)["tiers"]
+    for name, expected in (("minimum", minimum), ("recommended", recommended)):
+        result = evaluate(tiers[name], {**PROFILE, "cpu": cpu}, rankings)
+        component = next(row for row in result["rows"] if row["key"] == "cpu")
+        assert component["status"] == expected
+        if expected == "unknown":
+            assert component["reason"]
+
+
+def test_benchmark_versions_and_near_scores():
+    assert cpu_identity("Ryzen 7 7800 X3D") == cpu_identity("Ryzen 7 7800X3D")
+    assert cpu_identity("Ryzen 5 5600 G") != cpu_identity("Ryzen 5 5600")
+    assert cpu_identity("Core i5-12400 F") == cpu_identity("Core i5-12400F")
+    tier = parse("CPU: Intel Core i5-12400F")
+    user = {**PROFILE, "cpu": "AMD Ryzen 5 5600"}
+    version_a = {"cpu": {"ryzen 5 5600": [{"score": 100}]}}
+    version_b = {"cpu": {"i5 12400f": [{"score": 95}]}}
+    result = evaluate(tier, user, {"cpu_rendering": {"4.5": version_a, "3.6": version_b}})
+    assert result["rows"][0]["status"] == "unknown"
+    assert result["rows"][0]["score_source"] is None
+    result = evaluate(tier, user, {"cpu_rendering": cpu_rendering_scores()})
+    assert result["rows"][0]["status"] == "unknown"
+    assert "too close" in result["rows"][0]["reason"]
+
+
+def test_gpu_names_and_shared_vram_across_adapters():
+    assert gpu_identity("AMD Radeon RX 6600 XT") == gpu_identity("RX 6600XT")
+    assert gpu_identity("Radeon RX 6600 XT") != gpu_identity("Radeon RX 6600")
+    assert gpu_identity("Radeon RX 580") != gpu_identity("Radeon RX 580 2048SP")
+    assert gpu_identity("GeForce GTX 980M") != gpu_identity("GeForce GTX 980")
+    assert gpu_identity("GeForce RTX 3050 A Laptop GPU") != gpu_identity("GeForce RTX 3050 Laptop GPU")
+    assert gpu_identity("GeForce GTX 1060 with Max-Q Design") != gpu_identity("GeForce GTX 1060 (Mobile)")
+    assert gpu_identity("Radeon RX 5700 XT 50th Anniversary") != gpu_identity("Radeon RX 5700 XT")
+    assert gpu_identity("Radeon RX 7600M XT") != gpu_identity("Radeon RX 7600M")
+    assert gpu_identity("AMD Radeon 8060S")[1] == "integrated"
+    tier = parse("Graphics: 8 GB VRAM, GeForce RTX 2060 SUPER | Radeon RX 6600 XT")
+    gpu = {"name": "AMD Radeon RX 6600 XT", "vram": 8 * GIB}
+    assert evaluate(tier, {**PROFILE, "gpu": gpu}, {})["status"] == "pass"
+    assert evaluate(tier, {**PROFILE, "gpu": {**gpu, "vram": 4 * GIB}}, {})["status"] == "fail"
+
+
+def test_gpu_selection_uses_current_inventory_and_keeps_manual_choice():
+    igpu = {"id": "8086:1234:00000000:0", "name": "Intel Iris Xe Graphics", "vram": 0}
+    discrete = {"id": "1002:1234:00000000:1", "name": "Radeon RX 6600", "vram": 8 * GIB}
+    inventory = {"gpus": [igpu, discrete]}
+    assert selected_profile(inventory, {})["gpu"] == discrete
+    assert selected_profile({"gpus": [igpu]}, {})["gpu"] == igpu
+    assert selected_profile({"gpus": []}, {})["gpu"] is None
+    assert selected_profile(inventory, {"gpu_id": igpu["id"]})["gpu"] == igpu
+    reenumerated = {**igpu, "id": "8086:1234:00000000:2"}
+    result = selected_profile({"gpus": [discrete, reenumerated]}, {"gpu_id": igpu["id"]})
+    assert result["gpu"] == reenumerated
+    assert result["gpu_selection"] == "manual"
+
+
+def test_gpu_duplicates_require_one_matching_physical_device():
+    first = {"id": "10de:21c4:c75a1462:0", "name": "NVIDIA GeForce GTX 1660 SUPER", "vram": 6 * GIB}
+    second = {**first, "id": "10de:21c4:c75a1462:1"}
+    other = {**first, "id": "10de:21c4:00001462:2"}
+    adapters = [first, second, other]
+    pci_prefix = r"PCI\VEN_10DE&DEV_21C4&SUBSYS_C75A1462&REV_A1"
+    device = pci_prefix + r"\card_one"
+    unique = _unique_pci_adapters(adapters, [device, r"ROOT\DISPLAY\0000"])
+    assert unique == [{**first, "merged_count": 2}, other]
+    assert _unique_pci_adapters(adapters, [device, pci_prefix + r"\card_two"]) == adapters
+    assert _unique_pci_adapters(adapters, []) == adapters
+    selected = selected_profile({"gpus": unique}, {"gpu_id": second["id"]})
+    assert selected["gpu"] == unique[0] and selected["gpu_selection"] == "manual"
+
+
+def test_cyberpunk_gpu_tiers_use_unambiguous_scores():
+    rankings = {"offline": reference_scores(), "cpu_rendering": cpu_rendering_scores()}
+    tiers = steam_payload(STEAM_FIXTURE, CYBERPUNK)["tiers"]
+    for name, expected in (("minimum", "pass"), ("recommended", "fail")):
+        profile = {**PROFILE, "gpu": {"name": "GeForce GTX 1660 SUPER", "vram": 6 * GIB}}
+        rows = evaluate(tiers[name], profile, rankings)["rows"]
+        gpu = next(row for row in rows if row["key"] == "gpu")
+        assert gpu["status"] == expected
+        assert gpu["score_source"] == "PCGameBenchmarks"
+
+
+@pytest.mark.parametrize(("name", "status", "evidence"), [
+    ("NVIDIA® GeForce GTX™ 1050 Over", "pass", "5,046–5,111"),
+    ("NVIDIA® GeForce GTX™ 2060 Over", "fail", "Interpreted the requirement as GeForce RTX 2060"),
+    ("GeForce RTX 1080 or better", "fail", "Interpreted the requirement as GeForce GTX 1080"),
+    ("GeForce GTX 2060 Ti", "unknown", "No comparable scores"),
+])
+def test_bundled_gpu_variants_and_publisher_model_names(name, status, evidence):
+    rankings = {"offline": reference_scores()}
+    profile = {**PROFILE, "gpu": {"name": "NVIDIA GeForce GTX 1660 SUPER", "vram": 6255804416}}
+    [row] = evaluate(parse(f"Graphics: {name}"), profile, rankings)["rows"]
+    assert row["status"] == status
+    assert row["requirement"] == name
+    assert evidence in row["reason"]
+    assert row["score_source"] == ("PCGameBenchmarks" if status != "unknown" else None)
+
+
+def test_gpu_score_ranges_respect_detected_variants_and_comparable_sources():
+    actual = gpu_identity("RTX 3060")
+    target = gpu_identity("RTX 2060")
+    offline = {"gpu": {
+        actual: [{"score": 90, "vram": 8 * GIB}, {"score": 130, "vram": 12 * GIB}],
+        target: [{"score": 100, "vram": 6 * GIB}, {"score": 110, "vram": 12 * GIB}],
+    }}
+    online = {"gpu": {actual: [{"score": 105}], target: [{"score": 120}]}}
+    tier = parse("Graphics: RTX 2060 or AMD equivalent")
+
+    def compare(vram, rankings):
+        profile = {**PROFILE, "gpu": {"name": "RTX 3060", "vram": vram}}
+        return evaluate(tier, profile, rankings)["rows"][0]
+
+    rankings = {"offline": offline}
+    assert compare(12 * GIB, rankings)["status"] == "pass"
+    assert compare(8 * GIB, rankings)["status"] == "fail"
+    overlap = compare(None, {**rankings, **online})
+    assert overlap["status"] == "unknown" and "overlap" in overlap["reason"]
+    conflict = compare(12 * GIB, {**rankings, **online})
+    assert conflict["status"] == "unknown" and "disagree" in conflict["reason"]
+    assert compare(6 * GIB, rankings)["status"] == "unknown"
+    assert compare(12 * GIB, {"gpu": {actual: [{"score": 130}]},
+                             "offline": {"gpu": {target: [{"score": 100}]}}})["status"] == "unknown"
+
+
+def test_geforce_name_correction_preserves_exact_models_and_detected_hardware():
+    real = gpu_identity("GTX 2060")
+    alternate = gpu_identity("RTX 2060")
+    actual = gpu_identity("GTX 1660 SUPER")
+    rankings = {"offline": {"gpu": {actual: [{"score": 100}], alternate: [{"score": 140}]}},
+                "gpu": {real: [{"score": 80}], actual: [{"score": 90}]}}
+    profile = {**PROFILE, "gpu": {"name": "GTX 1660 SUPER"}}
+    [row] = evaluate(parse("Graphics: GTX 2060"), profile, rankings)["rows"]
+    assert row["status"] == "pass" and row["score_source"] == "FPSHQ"
+    assert "Interpreted" not in row["reason"]
+    wrong_detected_name = {**PROFILE, "gpu": {"name": "GTX 2060"}}
+    assert evaluate(parse("Graphics: RTX 2060"), wrong_detected_name, rankings)["status"] == "unknown"
+    exact_after_correction = {**PROFILE, "gpu": {"name": "RTX 2060"}}
+    [row] = evaluate(parse("Graphics: GTX 2060"), exact_after_correction, {"offline": rankings["offline"]})["rows"]
+    assert row["status"] == "pass" and row["approximate"]
+
+
+def test_vram_variant_and_scores():
+    requirements = parse("<li>Graphics: RTX 3060 12GB</li><li>Processor: Core i7-6700</li>")
+    profile = {**PROFILE, "gpu": {"name": "RTX 3060", "vram": 8 * GIB}}
+    result = evaluate(requirements, profile, {})
+    assert result["status"] == "fail"
+    gpu_row = next(row for row in result["rows"] if row["key"] == "gpu")
+    assert gpu_row["status"] == "fail" and "VRAM" in gpu_row["reason"]
+    standalone = evaluate(parse("VRAM: 12 GB"), profile, {})
+    assert [(row["key"], row["status"]) for row in standalone["rows"]] == [("gpu", "fail")]
+    assert gpu_identity("GeForce RTX 3060 Laptop GPU") != gpu_identity("GeForce RTX 3060")
+    assert gpu_identity("Radeon RX 6600M") != gpu_identity("Radeon RX 6600")
+    rankings = {"cpu": {cpu_identity("Core i7-6700"): [{"score": 30}], cpu_identity(PROFILE["cpu"]): [{"score": 60}]}}
+    result = evaluate(requirements, {**profile, "gpu": {"name": "RTX 3060", "vram": 12 * GIB}}, rankings)
+    assert result["status"] == "pass" and result["rows"][0]["approximate"]
+    assert evaluate(requirements, {**profile, "gpu": {"name": "RTX 3060 Laptop GPU", "vram": 12 * GIB}}, rankings)["status"] == "unknown"
+    assert "evil" not in parse("<script>evil</script><li>Memory: 8 GB</li>")["text"]
+    assert evaluate({"fields": {}, "text": ""}, PROFILE, {})["status"] == "missing"
+
+
+def test_measured_filter_and_csv():
+    data = json.loads((ROOT / "data/benchmarks.json").read_bytes())
+    gpu = {"name": "GeForce RTX 2080 Ti", "vram": 11 * GIB}
+    rows = measured_rows(data, {"name": "Cyberpunk 2077", "year": 2020}, gpu, "1080p", "Ryzen 7 9800X3D")
+    assert rows["High"]["status"] == "measured" and "Native" in rows["High"]["details"]
+    assert measured_rows(data, {"name": "Cyberpunk 2077", "year": 2020}, {**gpu, "vram": 8 * GIB}, "1080p", None) == {}
+    row = {"fps_1080p_high_rtx_4060": "80"}
+    assert csv_fps(row, GPU)["fps"] == 80
+    assert csv_fps(row, {**GPU, "name": "RTX 4060 Laptop GPU"}) is None
+
+
+def test_fpshq_range_and_stale_cache(tmp_path):
+    fail = False
+    error_preset = "low"
+
+    def handler(request):
+        if request.url.host == "store.steampowered.com":
+            return httpx.Response(200, json=STEAM_FIXTURE)
+        params = request.url.params
+        if request.url.path.endswith("/search"):
+            data = {
+                "game": [{"name": "Cyberpunk 2077", "steam_appid": 1091500, "slug": "cyberpunk-2077"}],
+                "gpu": [{"name": "GeForce RTX 4060", "vram_gb": 8, "slug": "rtx-4060"}],
+                "cpu": [{"name": "Ryzen 5 1600", "slug": "ryzen-5-1600"}],
+            }
+            return httpx.Response(200, json={"results": data[params["type"]]})
+        assert params["cpu"] == "ryzen-5-1600"
+        if params["preset"] == error_preset or fail:
+            return httpx.Response(429)
+        return httpx.Response(200, json={"ok": True, "game": {"slug": params["game"]}, "gpu": {"slug": params["gpu"]},
+            "cpu": {"slug": params["cpu"]}, "resolution": params["res"], "preset": params["preset"],
+            "source": "prediction", "basis": "model", "fps": 58, "fps_range": [47, 72]})
+
+    path = f"/api/games/{CYBERPUNK}/fps?resolution=1440p"
+    with client(tmp_path, handler) as web:
+        use_gpu(web)
+        rows = web.get(path).json()
+        assert rows[0]["source"] == "PCGameBenchmarks"
+        assert rows[1]["range"] == [47, 72] and rows[1]["status"] == "estimated"
+        with sqlite3.connect(tmp_path / "app.sqlite3") as db:
+            db.execute("UPDATE records SET updated=1 WHERE namespace='fpshq'")
+    fail = True
+    with client(tmp_path, handler) as web:
+        rows = web.get(path).json()
+        assert rows[0]["source"] == "PCGameBenchmarks" and rows[1]["stale"]
+
+
+def test_groq_schema_and_suggestion_validation(tmp_path, monkeypatch):
+    game = {"tiers": {"minimum": parse("<p>Requires at least 12 GB RAM.</p>")}}
+    invalid = Suggestion(tier="minimum", component="ram", quote="Requires at least 20 GB RAM.")
+    valid = Suggestion(tier="minimum", component="ram", quote="Requires at least 12 GB RAM.")
+    assert validate_suggestions(game, [invalid]) == []
+    assert validate_suggestions(game, [valid]) == ["ram"]
+
+    async def unexpected_fps(*args):
+        pytest.fail("The explanation must not fetch the app's FPS data")
+
+    monkeypatch.setattr(Providers, "fps", unexpected_fps)
+    steam = copy.deepcopy(STEAM_FIXTURE)
+    steam[CYBERPUNK]["data"]["pc_requirements"]["recommended"] += "<p>Additional Notes: 123FPS target</p>"
+    failed = True
+    contexts = []
+    estimates = {
+        resolution: {preset: {"min_fps": low - offset, "max_fps": high - offset}
+                     for preset, low, high in (("low", 90, 110), ("medium", 75, 95),
+                                               ("high", 60, 80), ("ultra", 45, 60))}
+        for resolution, offset in (("1080p", 0), ("1440p", 15), ("4K", 30))
+    }
+    estimates["4K"]["ultra"] = None
+    content = {"summary": "Check the unresolved components.", "estimates": estimates,
+               "estimate_note": "Crowded areas may reduce performance.",
+               "recommendation": {"resolution": "1080p", "preset": "high", "reason": "Good balance of quality and speed."},
+               "suggestions": []}
+
+    def handler(request):
+        nonlocal failed
+        if request.url.host == "store.steampowered.com":
+            return httpx.Response(200, json=steam)
+        if request.url.host == "fpshq.com":
+            assert request.url.path != "/api/v1/fps"
+            return httpx.Response(503)
+        assert request.headers["authorization"] == "Bearer fixture"
+        body = json.loads(request.content)
+        assert body["response_format"]["json_schema"]["strict"] is True
+        assert body["model"] == "openai/gpt-oss-120b"
+        assert "fixture" not in request.content.decode()
+        contexts.append(json.loads(body["messages"][1]["content"]))
+        if failed:
+            return httpx.Response(429)
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(content)}}]})
+
+    with client(tmp_path, handler, groq_key="fixture") as web:
+        use_gpu(web)
+        path = f"/api/games/{CYBERPUNK}/explain"
+        assert web.post(path).status_code == 503
+        failed = False
+        explanation = {key: value for key, value in content.items() if key != "suggestions"}
+        explanation.update(stale=False, tiers=None, accepted=[])
+        assert web.post(path).json() == explanation
+        context = contexts[-1]
+        assert context["pc"]["gpu"] == GPU["name"] and context["pc"]["cpu"] == PROFILE["cpu"]
+        assert context["tiers"]["recommended"]["requirements"]["ram"] == "16 GB RAM"
+        assert "expected_fps" not in context
+        assert "publisher_target" not in context["tiers"]["recommended"]
+        assert "123FPS" not in json.dumps(context)
+        assert web.post(path).json() == explanation
+        assert len(contexts) == 2
+        assert web.put("/api/pc", json={"gpu_override": "Unknown graphics adapter"}).status_code == 200
+        bad_range = estimates["1080p"].pop("medium")
+        assert web.post(path).status_code == 503
+        estimates["1080p"]["medium"] = {"min_fps": 100, "max_fps": 40}
+        assert web.post(path).status_code == 503
+        estimates["1080p"]["medium"] = bad_range
+        assert web.post(path).json() == explanation
+        assert contexts[-1]["pc"]["gpu"] == "Unknown graphics adapter"
+
+
+def test_overlay_does_not_inherit_another_gpus_vram():
+    result = selected_profile(INVENTORY, {"gpu_id": "nvidia", "gpu_override": "RTX 3060"})
+    assert result["gpu"]["vram"] is None and result["gpu"]["dx12"] is None
+
+
+def test_league_profile_with_duplicate_gpus_and_reserved_vram(tmp_path, monkeypatch):
+    card = {"id": "gpu0", "name": "NVIDIA GeForce GTX 1660 SUPER", "vram": 6255804416, "dx11": True, "dx12": True}
+    inventory = {**INVENTORY, "cpu": "AMD Ryzen 5 5600 6-Core Processor",
+                 "sse42": True, "tpm2": True, "edition": "Core",
+                 "gpus": [card, {**card, "id": "gpu1"}], "drives": [PROFILE["drive"]]}
+    monkeypatch.setattr("app.hardware.drive_free", lambda drive: drive["free"])
+    app = create_app(tmp_path / "app.sqlite3", scanner=lambda: inventory, offline=True)
+    with TestClient(app, base_url=ORIGIN, headers=HEADERS) as web:
+        match = web.get("/api/games", params={"q": "League of Legends"}).json()[0]
+        path = f'/api/games/{match["id"]}'
+        game = web.get(path + "/compatibility").json()
+        assert game["game"]["source"] == "Riot Games"
+        assert game["profile"]["gpu"]["id"] == "gpu0"
+        assert game["tiers"]["minimum"]["target"] == "Low at 1024 × 768"
+        for tier in game["tiers"].values():
+            assert tier["status"] == "pass"
+            assert {row["key"]: row["score_source"] for row in tier["rows"]}["gpu"] == "PCGameBenchmarks"
+        rows = web.get(path + "/fps").json()
+        assert rows[2]["cap"] and rows[2]["fps"] == 360
+        assert rows[3]["range"] == [292, 360]
+        assert all(row["status"] == "estimated" for row in web.get(path + "/fps?resolution=4K").json())
+
+
+def test_scaled_fps_preserves_model_and_engine_caps():
+    row = {"fps_1080p_high_rtx_4060": "60", "engine_fps_cap": "60"}
+    assert csv_fps(row, GPU, "1080p", "Low")["cap"]
+    assert csv_fps(row, GPU, "1440p", "High")["range"] == [43, 60]
+    assert csv_fps({"fps_1080p_high_rtx_4060": "60"}, GPU, "1440p", "High")["fps"] == 43

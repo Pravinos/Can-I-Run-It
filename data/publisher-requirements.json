@@ -1,0 +1,36 @@
+{
+  "League of Legends": {
+    "source": "Riot Games",
+    "url": "https://support.riotgames.com/en-us/league-of-legends/performance/minimum-and-recommended-system-requirements-league-of-legends",
+    "tiers": {
+      "minimum": {
+        "fields": {
+          "cpu": "Intel Core i3-530 or AMD FX-4100",
+          "gpu": "NVIDIA GeForce 400 Series or AMD Radeon HD 6570 or Intel HD 4600",
+          "ram": "2 GB",
+          "vram": "1 GB",
+          "os": "Windows 10 (build 19041+) or Windows 11, x64 retail edition",
+          "storage": "16 GB HDD",
+          "directx": "DirectX 11 feature level 11_0",
+          "sse42": "SSE 4.2",
+          "tpm2": "TPM 2.0 enabled on Windows 11"
+        },
+        "target": "Low at 1024 × 768"
+      },
+      "recommended": {
+        "fields": {
+          "cpu": "Intel Core i5-8250 or AMD Ryzen 3 1200",
+          "gpu": "NVIDIA GeForce GTX 560 or AMD Radeon HD 6950 or Intel UHD 630",
+          "ram": "4 GB",
+          "vram": "2 GB",
+          "os": "Windows 11, x64 retail edition",
+          "storage": "16 GB SSD",
+          "directx": "DirectX 11 feature level 11_0",
+          "sse42": "SSE 4.2",
+          "tpm2": "TPM 2.0 enabled on Windows 11"
+        },
+        "target": "High at 1920 × 1080"
+      }
+    }
+  }
+}

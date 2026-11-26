@@ -1,0 +1,104 @@
+﻿# Can I Run It?
+
+Check whether your Windows PC meets a game's minimum and recommended requirements, and see what frame rates to expect at different graphics settings when performance data is available. The app runs on your PC and opens in your browser. You can check your current setup or try a different CPU or GPU model before upgrading.
+
+## Get started on Windows
+
+On Windows 11 x64, install 64-bit Python 3.13 and open PowerShell in this project's folder. Run these commands for the first setup:
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\launch.ps1
+```
+
+The launcher opens [Can I Run It?](http://127.0.0.1:8000) in your browser. On later visits, run `.\launch.ps1` again. Keep PowerShell open while using the app and press **Ctrl+C** there to stop it.
+
+If PowerShell blocks the launcher script, start the server directly and open the address above:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+## Check your first game
+
+1. Open **My PC** to confirm the detected hardware and choose the drive where you plan to install the game. Click **Save hardware** after making changes.
+2. Open **Games** and search for a title such as **Portal 2**. If your game is missing from the catalog search, paste its Steam store link and click **Search**.
+3. Open the game and read the **Minimum** and **Recommended** verdicts. The **Requirements** table shows which parts meet each tier and which need a closer look.
+4. Under **Expected FPS**, select **1080p**, **1440p**, or **4K** and compare the graphics presets.
+
+## What you can do in the app
+
+| Where | What you can do and see |
+| --- | --- |
+| **Games** | Search the catalog by title or look up a Steam store link. Reopen games from **Recent searches**, or browse **Top new releases on Steam** and **Most played on Steam** when chart data is available. Recent searches are saved in your browser. |
+| **My PC** | See your processor, graphics adapters and dedicated video memory, installed RAM, Windows version, and the free space and type of each detected drive. Pick the GPU and install drive to evaluate, or enter CPU and GPU model overrides to try a potential upgrade. Use **Rescan** to read the current hardware again and **Reset overrides** to clear the typed model names. |
+| **Game page** | Compare your setup with the game's requirements component by component. Expand the source text to see the original requirements. Use **Change hardware** to edit the setup and return to the game. |
+| **Settings** | See which data sources are available and when saved data was updated. Use **Refresh data** online to update the game catalog, FPS benchmarks, and online hardware rankings. If a source fails to refresh, the app keeps its last usable data. Settings also shows the network mode and whether Groq is configured. |
+
+The app scans the Windows PC running the server. Automatic GPU selection starts with the adapter that has the most dedicated video memory. You can choose a different adapter in **My PC**, which is useful if your system has both integrated and dedicated graphics.
+
+## How to read your results
+
+**Requirements** compares your PC with the game's minimum and recommended specs. Depending on what the source lists, checks can include the CPU, GPU, RAM, video memory, Windows version, DirectX support, and free space or drive type. Storage checks use the install drive you selected.
+
+- **Meets** means your hardware passed that check. **Below** points to a requirement your hardware falls short of.
+- **Matches available requirements** means all listed checks passed for a game with partial catalog data.
+- **Unable to verify** means the scan or the available reference data left a check unresolved. See the row for details. An **Approximate** label identifies a comparison based on benchmark scores for different hardware models.
+
+**Expected FPS** shows average frames per second (FPS) for Low, Medium, High, and Ultra at the selected resolution. **Measured** results come from a matching benchmark. **Estimated** results come from a reference value or forecast. **Unavailable** means the app has no usable result for that combination. Expand a source to see its benchmark settings or estimate details, including 1% low FPS when available.
+
+The on-screen guide marks 60 FPS or higher as **smooth**, 30–59 FPS as **playable**, and under 30 FPS as **choppy**. **Best smooth preset** highlights the highest preset with at least 60 FPS at the selected resolution, using the lower end when a result is a range. Actual FPS can vary with game settings and system conditions.
+
+## Offline mode and local data
+
+Run `.\launch.ps1 -Offline` to use bundled and previously cached data. You can still scan your hardware, search the bundled catalog, and view checks and FPS results covered by local data. Uncached Steam lookups and charts, online refreshes, and Groq explanations require online mode.
+
+Add `-NoBrowser` to skip opening the browser automatically. The local database is stored at `%LOCALAPPDATA%\CanIRunIt\app.sqlite3`. Set `CANIRUNIT_DATA_DIR` before launching to use a different folder.
+
+## Optional AI explanation
+
+With a Groq API key, select **Explain results** on a game page for a compatibility summary, an AI-estimated FPS grid, and a suggested starting preset when available. The grid covers Low, Medium, High, and Ultra at 1080p, 1440p, and 4K. Groq estimates average FPS using the game, your selected hardware, and compatibility details. The app's FPS data and publisher frame-rate targets are excluded from the request. Estimates assume native resolution with ray tracing, upscaling, and frame generation off. The API key stays on the server.
+
+Create a `.env` file next to `launch.ps1` using [.env.example](.env.example) as a template. Replace the placeholder with your key:
+
+```dotenv
+GROQ_API_KEY=your_groq_key_here
+```
+
+Restart the launcher in online mode. If you start Uvicorn directly, add `--env-file .env` or set `GROQ_API_KEY` in the server environment. [Groq setup](https://console.groq.com/docs/quickstart)
+
+## Data sources and attribution
+
+| Source | Usage |
+| --- | --- |
+| [PCGameBenchmarks](https://huggingface.co/datasets/pcgamebenchmarks/pc-game-system-requirements-fps) | Bundled game catalog, GPU scores, and 1080p High reference estimates from the 2026-11-01 snapshot (revision `d3f7aef`). Other presets and resolutions for matching reference GPUs use the [published scaling methodology](https://pcgamebenchmarks.com/methodology). A cap marker or range shows the effect of a capped reference value. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0) |
+| [Steam Store](https://store.steampowered.com/) | Publisher-supplied requirements fetched on demand and cached for seven days. Steam charts supply new releases and most-played games. |
+| [Riot Games](https://support.riotgames.com/en-us/league-of-legends/performance/minimum-and-recommended-system-requirements-league-of-legends) | Publisher requirements and graphics targets for League of Legends. |
+| [Open GPU Benchmarks](https://opengpubenchmarks.com/license/) | Bundled FPS measurements from release `1.20.0.0` (commit `e054676c28ab`, generated 2026-11-22). [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [Geekbench Browser](https://browser.geekbench.com/processor-benchmarks) | Bundled single-core reference scores for approximate CPU comparisons. Per-model links are in [data/cpu-reference.csv](data/cpu-reference.csv). |
+| [Blender Open Data](https://opendata.blender.org/download/) | Bundled CPU rendering scores derived from the 2026-11-26 CC0 snapshot. Each model has at least three complete Windows CPU-only runs per included release series. Blender 4.5 and 3.6 scores stay on separate scales, with 4.5 preferred. |
+| [FPSHQ](https://fpshq.com/en/api-docs/) | Optional online hardware rankings and FPS forecasts. Forecasts are cached for one hour. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
+<details>
+<summary>Developer setup and verification</summary>
+
+Run the Python tests from the project directory:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+For the optional browser smoke test, start the app with `-Offline -NoBrowser` and set `CANIRUNIT_DATA_DIR` to an empty test directory before launch. With Node.js and Edge installed, run:
+
+```powershell
+npm install --no-save --no-package-lock playwright
+node tests/browser-smoke.cjs
+```
+
+Rebuild the bundled CPU rendering reference from a Blender snapshot with `python -m scripts.build_cpu_reference <snapshot.zip> data/cpu-rendering.csv`. The source archive used for the bundled file has SHA-256 `593c6e77105d6e6162b8a4234fae422294b39cf951ff41fd9f613fb92bc87878`.
+
+See the [project plan](docs/project-plan.md), [acceptance criteria](docs/acceptance-criteria.md), and [implementation agent prompt](docs/implementation-agent-prompt.md).
+
+</details>
