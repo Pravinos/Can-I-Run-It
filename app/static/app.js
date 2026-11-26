@@ -1,19 +1,12 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
-const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const setExpanded = (node, open) => {
   node.inert = !open;
   node.hidden = !open;
 };
 function revealUpdate(node) {
-  if (!reducedMotion.matches) {
-    node.animate([{opacity: .76}, {opacity: 1}], {
-      duration: 180,
-      easing: "ease-out",
-      id: "content-update",
-    });
-  }
+  motion(node, [{opacity: .76}, {opacity: 1}], "dur-state");
 }
 const text = (tag, value, style) => {
   const node = document.createElement(tag);
@@ -31,19 +24,6 @@ const link = (name, href) => {
   return node;
 };
 const gib = (bytes) => bytes == null ? "Unavailable" : (bytes / 1024 ** 3).toLocaleString(undefined, {maximumFractionDigits: 1}) + " GB";
-function markHardwareVendor(element, component, value) {
-  if (!value) return;
-  const names = component === "cpu" ? [
-    ["intel", /\b(?:intel|xeon|celeron|pentium|core\s+(?:ultra|i[3579]))\b|\bi[3579]-\d/i],
-    ["amd", /\b(?:amd|ryzen|threadripper|epyc|athlon|phenom)\b/i],
-  ] : [
-    ["nvidia", /\b(?:nvidia|geforce|quadro|titan|rtx|gtx)\b/i],
-    ["amd", /\b(?:amd|ati|radeon|rx)\b/i],
-    ["intel", /\b(?:intel|iris|arc|uhd graphics)\b/i],
-  ];
-  const match = names.find(([, pattern]) => pattern.test(value));
-  if (match) element.dataset.hardwareVendor = match[0];
-}
 const stamp = (seconds) => seconds ? new Date(seconds * 1000).toLocaleString() : "";
 const report = (node, message, error = false) => {
   node.textContent = message;
@@ -399,7 +379,6 @@ async function home() {
     const values = {GPU: profile.gpu?.name, CPU: profile.cpu?.trim().replace(/\s+\d+[- ]Core Processor$/i, ""), RAM: gib(profile.ram)};
     byId("summary").replaceChildren(...Object.entries(values).map(([label, value]) => {
       const chip = text("span", "", "chip");
-      if (label === "CPU" || label === "GPU") markHardwareVendor(chip, label.toLowerCase(), value);
       chip.append(text("small", label), text("strong", value || "Unavailable"));
       return chip;
     }));
@@ -453,9 +432,8 @@ async function myPc() {
     rescan.disabled = loading;
     for (const control of form.querySelectorAll("button, input, select")) control.disabled = loading;
   }
-  function spec(label, iconName, value, note, merged) {
+  function spec(label, iconName, value, note, merged, selected = false) {
     const card = text("div", "", "panel spec-card");
-    if (iconName === "cpu" || iconName === "gpu") markHardwareVendor(card, iconName, value);
     const pictogram = text("span", "", "hardware-icon");
     pictogram.append(icon(iconName));
     const content = text("div");
@@ -466,7 +444,11 @@ async function myPc() {
       diagnostics.append(text("summary", "Detection details"), text("p", merged + " entries merged from the hardware scan."));
       description.append(diagnostics);
     }
-    content.append(text("dt", label), description);
+    const term = text("dt", label);
+    if (selected) term.append(badge("neutral", "In use", false));
+    card.classList.toggle("secondary-spec", ["cpu", "gpu"].includes(iconName));
+    spotlight(card);
+    content.append(term, description);
     card.append(pictogram, content);
     return card;
   }
@@ -492,10 +474,8 @@ async function myPc() {
     const gpuMarker = settings.gpu_override ? "Override" : {automatic: "Automatic", manual: "Manual"}[profile.gpu_selection];
     const drive = profile.drive;
     activeProfile.replaceChildren();
-    const graphics = definition(activeProfile, "Graphics", profileValue(gpuName, gpuMarker));
-    const processor = definition(activeProfile, "Processor", profileValue(profile.cpu, settings.cpu_override ? "Override" : ""));
-    markHardwareVendor(graphics, "gpu", gpuName);
-    markHardwareVendor(processor, "cpu", profile.cpu);
+    definition(activeProfile, "Graphics", profileValue(gpuName, gpuMarker));
+    definition(activeProfile, "Processor", profileValue(profile.cpu, settings.cpu_override ? "Override" : ""));
     definition(activeProfile, "Install drive", profileValue(drive?.id, drive?.media || (drive ? "Type unknown" : ""),
       drive && (drive.free == null ? "Free space unavailable" : gib(drive.free) + " free")));
     activeProfile.hidden = false;
@@ -503,11 +483,11 @@ async function myPc() {
     byId("profile-unavailable").hidden = true;
     byId("edit-hardware").hidden = false;
     inventoryList.replaceChildren(
-      spec("Processor", "cpu", inventory.cpu?.trim()),
-      adapters.length ? spec("Graphics adapter", "gpu", adapters[0].label, "Dedicated VRAM · " + gib(adapters[0].vram), adapters[0].merged_count) : spec("Graphics adapter", "gpu"),
+      spec("Processor", "cpu", inventory.cpu?.trim(), null, null, Boolean(inventory.cpu && !settings.cpu_override)),
+      adapters.length ? spec("Graphics adapter", "gpu", adapters[0].label, "Dedicated VRAM · " + gib(adapters[0].vram), adapters[0].merged_count, !settings.gpu_override && adapters[0].id === adapter?.id) : spec("Graphics adapter", "gpu"),
       spec("Installed RAM", "ram", gib(inventory.ram)),
       spec("Operating system", "os", inventory.os, [inventory.arch, inventory.build && "Build " + inventory.build].filter(Boolean).join(" · ")),
-      ...adapters.slice(1).map((adapter) => spec("Graphics adapter", "gpu", adapter.label, "Dedicated VRAM · " + gib(adapter.vram), adapter.merged_count)),
+      ...adapters.slice(1).map((adapter) => spec("Graphics adapter", "gpu", adapter.label, "Dedicated VRAM · " + gib(adapter.vram), adapter.merged_count, !settings.gpu_override && adapter.id === profile.gpu?.id)),
     );
     inventoryList.hidden = false;
     drives.replaceChildren(...inventory.drives.map((item) => {
@@ -584,8 +564,16 @@ const BADGES = {
 const TIERS = {minimum: "Minimum", recommended: "Recommended"};
 const VERDICTS = {pass: "Meets requirements", fail: "Below requirements", unknown: "Unable to verify",
   missing: "Requirements unavailable"};
-const badge = (status, label, marker = true) =>
-  text("span", (marker ? BADGES[status][0] + " " : "") + (label || BADGES[status][1]), "badge " + status);
+function badge(status, label, marker = true) {
+  const node = text("span", (marker ? BADGES[status][0] + " " : "") + (label || BADGES[status][1]), "badge " + status);
+  const hint = status === "estimated" ? "Estimated from available benchmark data rather than a direct measurement for this setup."
+    : status === "unknown" ? "Available data is insufficient to verify this check." : null;
+  if (hint) {
+    node.tabIndex = 0;
+    node.append(text("span", hint, "badge-hint"));
+  }
+  return node;
+}
 function table(headings, className) {
   const node = text("table", "", className);
   const head = node.createTHead().insertRow();
@@ -608,9 +596,13 @@ function cell(row, label) {
 }
 function details(label, content, url) {
   const block = text("details");
-  block.append(text("summary", label));
-  if (content) block.append(text("p", content));
-  if (url) block.append(link("View source", url));
+  const body = text("div");
+  const summary = text("summary", label);
+  summary.setAttribute("aria-expanded", "false");
+  block.addEventListener("toggle", () => summary.setAttribute("aria-expanded", String(block.open)));
+  block.append(summary, body);
+  if (content) body.append(text("p", content));
+  if (url) body.append(link("View source", url));
   return block;
 }
 

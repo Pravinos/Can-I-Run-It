@@ -31,6 +31,7 @@
   <meta name="color-scheme" content="dark">
   <title>{{ 'My PC · ' if page == '/my-pc' else 'Settings · ' if page == '/settings' else '' }}Can I Run It?</title>
   <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/motion.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body data-game="{{ game_key }}" data-page="{{ page }}"{% if offline %} data-offline{% endif %}>
@@ -39,6 +40,7 @@
     <div class="top-inner container">
       <a class="brand" href="/" aria-label="Can I Run It? Home"><span class="brand-icon">{{ icon('bolt') }}</span>Can I Run It?</a>
       <nav aria-label="Main navigation">
+        <span class="nav-pill" aria-hidden="true"></span>
         <a href="/" {% if page == '/' %}aria-current="page"{% elif game_key %}aria-current="location"{% endif %}>Games</a>
         <a href="/my-pc" {% if page == '/my-pc' %}aria-current="page"{% endif %}>My PC</a>
         <a href="/settings" {% if page == '/settings' %}aria-current="page"{% endif %}>Settings</a>
@@ -256,6 +258,7 @@
             <div><h2 id="fps-heading" tabindex="-1">Expected FPS</h2><p id="fps-status" role="status">By resolution and graphics preset.</p></div>
             <fieldset id="resolution" class="segmented">
               <legend class="visually-hidden">Resolution</legend>
+              <span class="segment-thumb" aria-hidden="true"></span>
               {% for value in ['1080p', '1440p', '4K'] %}
               <label><input name="resolution" type="radio" value="{{ value }}"{% if loop.first %} checked{% endif %}><span>{{ value }}</span></label>
               {% endfor %}
@@ -311,5 +314,6 @@
       {% else %}<a href="/">Back to games</a>{% endif %}
     </footer>
   {% endif %}
+  <div id="toasts" class="toasts" aria-live="polite"></div>
 </body>
 </html>
