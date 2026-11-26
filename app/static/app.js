@@ -621,31 +621,36 @@ async function myPc() {
     const card = text("div", "", "panel spec-card");
     const pictogram = text("span", "", "hardware-icon");
     pictogram.append(icon(iconName));
-    const content = text("div");
-    const description = text("dd", value || "Unavailable");
+    const description = text("dd");
+    description.append(text("strong", value || "Unavailable"));
     if (note) description.append(text("span", note, "cell-note"));
     if (merged > 1) {
-      description.append(text("span", merged + " identical entries merged", "badge neutral"));
-      const diagnostics = details("Detection details", merged + " entries merged from the hardware scan.");
+      const diagnostics = details(merged + " identical entries merged", "Windows reported this adapter more than once. The scan combined the identical entries into one adapter.");
       diagnostics.className = "hardware-details";
       description.append(diagnostics);
     }
     const term = text("dt", label);
+    term.prepend(pictogram);
     if (selected) term.append(badge("neutral", "In use", false));
     card.classList.toggle("secondary-spec", ["cpu", "gpu"].includes(iconName));
     card.dataset.component = key;
     card.dataset.value = JSON.stringify([value, note, merged]);
     spotlight(card);
-    content.append(term, description);
-    card.append(pictogram, content);
+    card.append(term, description);
     return card;
   }
-  function profileValue(value, marker, note) {
+  function profileValue(value, marker) {
     const content = text("span", "", "profile-value");
     content.append(text("strong", value || "Unavailable"));
-    if (marker) content.append(badge(marker === "Override" ? "estimated" : "neutral", marker, false));
-    if (note) content.append(text("small", note));
+    if (marker) content.append(badge("neutral", marker, false));
     return content;
+  }
+  function profileItem(label, iconName, value) {
+    const item = definition(activeProfile, label, value);
+    const pictogram = text("span", "", "hardware-icon");
+    pictogram.append(icon(iconName));
+    item.firstElementChild.prepend(pictogram);
+    return item;
   }
   function overrideState() {
     if (!currentInventory) return;
@@ -675,7 +680,7 @@ async function myPc() {
     const freeValue = text("small", drive?.free == null ? "Free space unavailable" : gib(drive.free) + " free");
     if (drive) value.append(freeValue);
     if (entry) entry.lastElementChild.replaceChildren(value);
-    else definition(activeProfile, "Install drive", value).id = "active-drive-summary";
+    else profileItem("Install drive", "drive", value).id = "active-drive-summary";
     if (animate && drive?.free != null) {
       animateNumber(freeValue, Math.round(drive.free / 1024 ** 3 * 10), {
         previous: lastFree, duration: "dur-number-update",
@@ -700,8 +705,8 @@ async function myPc() {
     const gpuName = settings.gpu_override ? profile.gpu?.name : adapter?.label ?? profile.gpu?.name;
     const gpuMarker = settings.gpu_override ? "Override" : {automatic: "Automatic", manual: "Manual"}[profile.gpu_selection];
     activeProfile.replaceChildren();
-    definition(activeProfile, "Graphics", profileValue(gpuName, gpuMarker));
-    definition(activeProfile, "Processor", profileValue(profile.cpu, settings.cpu_override ? "Override" : ""));
+    profileItem("Graphics", "gpu", profileValue(gpuName, gpuMarker));
+    profileItem("Processor", "cpu", profileValue(profile.cpu, settings.cpu_override ? "Override" : ""));
     driveSummary(profile.drive);
     activeProfile.hidden = false;
     if (hadProfile) revealUpdate(activeProfile);
@@ -739,18 +744,26 @@ async function myPc() {
       input.name = "install-drive";
       input.value = item.id;
       input.checked = profile.drive?.id === item.id;
-      const content = text("span");
-      content.append(text("strong", item.id), text("small", free == null ? "Free space unavailable" : gib(free) + " free", "cell-note"));
+      const heading = text("span", "", "drive-card-heading");
+      const pictogram = text("span", "", "drive-icon");
+      pictogram.append(icon("drive"));
+      heading.append(pictogram, text("strong", item.id), badge("neutral", item.media || "Type unknown", false),
+        text("span", "", "drive-radio"));
+      const capacity = text("span", "", "drive-capacity");
+      const freeLabel = text("span", free == null ? "Free space unavailable" : gib(free) + " free");
+      capacity.append(freeLabel);
+      if (item.total > 0) capacity.append(text("span", gib(item.total) + " total"));
+      label.append(input, heading);
       if (item.total > 0 && free != null) {
         const meter = text("span", "", "storage-meter neutral");
         const fill = text("span");
         fill.style.transform = "scaleX(" + Math.max(0, Math.min(1, (item.total - free) / item.total)) + ")";
         meter.setAttribute("aria-hidden", "true");
         meter.append(fill);
-        content.append(meter);
+        label.append(meter);
         if (initialInventory) whenVisible(label, () => motion(fill, [{transform: "scaleX(0)"}, {transform: fill.style.transform}], "dur-number-update"));
       }
-      label.append(input, text("span", "", "drive-radio"), content, badge("neutral", item.media || "Type unknown", false));
+      label.append(capacity);
       return label;
     }));
     if (!inventory.drives.length) drives.append(text("p", "No install drives detected.", "status-message"));
@@ -1007,13 +1020,8 @@ function renderCompatibility(data, tiers, entrance = false) {
       }
     }
   }
-  const source = text("div", "", "requirement-source");
-  for (const [key, title] of Object.entries(TIERS)) {
-    const tier = data.game.tiers[key];
-    if (tier.text) source.append(details(title + " source text", tier.text, data.game.url));
-  }
   const target = byId("requirements");
-  target.replaceChildren(keys.size ? comparison : text("p", "Requirements are unavailable.", "empty-row"), source);
+  target.replaceChildren(keys.size ? comparison : text("p", "Requirements are unavailable.", "empty-row"));
   if (entrance) Array.from(body.rows).slice(0, 8).forEach((row, index) => revealOnScroll(row, index, "translateY(12px)", "stagger-short"));
   if (focusedId?.startsWith("requirement-") || focusedId?.startsWith("jump-requirement-")) {
     const focused = byId(focusedId) || byId(focusedId.replace(/^jump-/, ""));
@@ -1246,17 +1254,9 @@ async function gamePage(key) {
   let displayedResolution;
   let baseResult;
   const resolution = byId("resolution");
-  const fpsPanel = byId("fps-panel");
   const fpsResults = byId("fps-results");
   const fpsStatus = byId("fps-status");
-  const explanationPanel = byId("explanation-panel");
-  const explanationHelp = byId("explanation-help");
   setupExplanationHelp();
-  function orderPerformancePanels(fpsAvailable) {
-    if (!explanationPanel || !explanationHelp.hidden) return;
-    if (fpsAvailable && explanationPanel.nextElementSibling === fpsPanel) fpsPanel.after(explanationPanel);
-    if (!fpsAvailable && fpsPanel.nextElementSibling === explanationPanel) fpsPanel.before(explanationPanel);
-  }
 
   async function reloadFps() {
     fpsRequest?.abort();
@@ -1273,7 +1273,6 @@ async function gamePage(key) {
         renderFps(rows, selected, original ? {headline: original.headlineFps} : {});
         displayedResolution = hasFps(rows) ? selected : null;
         report(fpsStatus, selected + " · By graphics preset");
-        orderPerformancePanels(hasFps(rows));
       }
     } catch (error) {
       if (captured === sequence && error.name !== "AbortError") {
@@ -1281,7 +1280,6 @@ async function gamePage(key) {
         if (!displayedResolution) {
           byId("best-preset").replaceChildren(text("p", "Could not load FPS · " + selected, "preset-note"));
           report(fpsResults, error.message, true);
-          orderPerformancePanels(false);
         }
       }
     } finally {
@@ -1325,7 +1323,6 @@ async function gamePage(key) {
     if ("ResizeObserver" in window) new ResizeObserver(matchBackdrop).observe(byId("main"));
     displayedResolution = "1080p";
     report(fpsStatus, "1080p · By graphics preset");
-    orderPerformancePanels(hasFps(data.fpsRows));
     resolution.addEventListener("change", reloadFps);
     const explain = byId("explain");
     explain?.addEventListener("click", async () => {
@@ -1334,22 +1331,23 @@ async function gamePage(key) {
       const preview = byId("explanation-skeleton");
       const focused = document.activeElement === explain;
       explain.disabled = true;
-      output.hidden = true;
-      preview.hidden = false;
+      busyButton(explain, "Explaining…");
+      preview.hidden = !output.hidden;
       status.classList.add("visually-hidden");
       report(status, "Estimating performance…");
       try {
         const result = await call(gameApi(key, "explain"), {method: "POST"});
         renderExplanation(output, result);
+        revealUpdate(output);
         status.classList.add("visually-hidden");
         report(status, "AI performance estimates ready.");
         if (result.tiers) renderCompatibility({...data, status: result.verdictStatus}, result.tiers);
       } catch (error) {
-        output.hidden = true;
         status.classList.remove("visually-hidden");
         report(status, error.message, true);
       } finally {
         preview.hidden = true;
+        busyButton(explain);
         explain.disabled = false;
         if (focused && document.activeElement === document.body) explain.focus();
       }

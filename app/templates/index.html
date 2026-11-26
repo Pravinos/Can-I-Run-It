@@ -51,7 +51,7 @@
     </div>
   </header>
 
-  <main id="main" class="layout container {{ 'home' if page == '/' else 'game' if game_key else 'dashboard' }}" tabindex="-1">
+  <main id="main" class="layout container {{ 'home' if page == '/' else 'game' if game_key else 'dashboard' }}{% if page == '/my-pc' %} pc-dashboard{% endif %}" tabindex="-1">
     {% if page == '/' %}
       <section class="hero panel">
         <span class="hero-glow" aria-hidden="true"></span>
@@ -117,22 +117,30 @@
         <ol class="game-card-grid" id="popular-games" hidden></ol>
       </section>
     {% elif page == '/my-pc' %}
-      <div class="page-heading"><div><h1>My PC</h1><p>See what’s detected and choose what to use for game checks.</p></div><button class="secondary" id="rescan" type="button">{{ icon('refresh') }} Rescan</button></div>
-      <section class="panel section-card evaluation-profile" aria-labelledby="profile-heading">
-        <div class="section-heading">
-          <h2 id="profile-heading">Used for game checks</h2>
-          <a href="#drive-heading" id="edit-hardware" class="text-link" hidden>Edit setup {{ icon('chevron') }}</a>
+      <section class="panel pc-overview" aria-labelledby="pc-heading">
+        <div class="page-heading">
+          <div><h1 id="pc-heading">My PC</h1><p>See what’s detected and choose what to use for game checks.</p></div>
+          <div class="pc-scan-controls">
+            <span id="scan-state" class="badge neutral" role="status">Scanning…</span>
+            <button class="secondary" id="rescan" type="button">{{ icon('refresh') }} Rescan</button>
+          </div>
         </div>
-        <div id="profile-skeleton" class="profile-grid" aria-hidden="true">
-          {% for width in ['long', 'wide', 'short'] %}
-            <div class="skeleton-stack">{{ skeleton('compact', 'skeleton-small') }}{{ skeleton(width) }}</div>
-          {% endfor %}
-        </div>
-        <dl id="active-profile" class="profile-grid" hidden></dl>
-        <p id="profile-unavailable" hidden>Game check settings are unavailable.</p>
+        <section class="evaluation-profile" aria-labelledby="profile-heading">
+          <div class="section-heading">
+            <h2 id="profile-heading">Used for game checks</h2>
+            <a href="#drive-heading" id="edit-hardware" class="text-link" hidden>Edit setup {{ icon('chevron') }}</a>
+          </div>
+          <div id="profile-skeleton" class="profile-grid" aria-hidden="true">
+            {% for width in ['long', 'wide', 'short'] %}
+              <div class="skeleton-stack">{{ skeleton(kind='skeleton-icon') }}<div class="skeleton-stack">{{ skeleton('compact', 'skeleton-small') }}{{ skeleton(width) }}</div></div>
+            {% endfor %}
+          </div>
+          <dl id="active-profile" class="profile-grid" hidden></dl>
+          <p id="profile-unavailable" hidden>Game check settings are unavailable.</p>
+        </section>
       </section>
       <section aria-labelledby="detected-heading" id="pc-panel">
-        <div class="section-heading bare"><h2 id="detected-heading">Detected hardware</h2><span id="scan-state" class="visually-hidden" role="status">Scanning…</span></div>
+        <div class="section-heading bare"><h2 id="detected-heading">Detected hardware</h2></div>
         <p id="pc-status" class="status-message" role="status"></p>
         <div id="inventory-skeleton" aria-hidden="true" class="spec-grid">
           {% for width in ['wide', 'long', 'medium', 'medium'] %}
@@ -267,22 +275,25 @@
         <section id="fps-panel" class="panel table-panel" aria-labelledby="fps-heading">
           <div class="section-heading">
             <div><h2 id="fps-heading" tabindex="-1">Expected FPS</h2><p id="fps-status" role="status">By resolution and graphics preset.</p></div>
-            <fieldset id="resolution" class="segmented">
-              <legend class="visually-hidden">Resolution</legend>
-              <span class="segment-thumb" aria-hidden="true"></span>
-              {% for value in ['1080p', '1440p', '4K'] %}
-              <label><input name="resolution" type="radio" value="{{ value }}"{% if loop.first %} checked{% endif %}><span>{{ value }}</span></label>
-              {% endfor %}
-            </fieldset>
+            <div class="fps-actions">
+              <a class="button secondary" href="#explain-heading">AI explanation {{ icon('chevron') }}</a>
+              <fieldset id="resolution" class="segmented">
+                <legend class="visually-hidden">Resolution</legend>
+                <span class="segment-thumb" aria-hidden="true"></span>
+                {% for value in ['1080p', '1440p', '4K'] %}
+                <label><input name="resolution" type="radio" value="{{ value }}"{% if loop.first %} checked{% endif %}><span>{{ value }}</span></label>
+                {% endfor %}
+              </fieldset>
+            </div>
           </div>
           <ul class="fps-legend" aria-label="Frame rate guide"><li class="pass">60+ smooth</li><li class="unknown">30–59 playable</li><li class="fail">Under 30 choppy</li></ul>
           <div id="fps-results" aria-live="polite"></div>
         </section>
-        {% if groq_enabled %}
-          <section id="explanation-panel" class="panel explanation" aria-labelledby="explain-heading">
-            <div class="section-heading">
+        <section id="explanation-panel" class="panel explanation" aria-labelledby="explain-heading">
+          <div class="section-heading">
+            <div>
               <div class="explanation-heading">
-                <h2 id="explain-heading">Result explanation</h2>
+                <h2 id="explain-heading" tabindex="-1">AI explanation</h2>
                 <div class="explanation-info-anchor">
                   <button type="button" id="explanation-info" aria-label="How the AI explanation works"
                           aria-expanded="false" aria-controls="explanation-help">
@@ -298,23 +309,34 @@
                   </div>
                 </div>
               </div>
-              <button type="button" class="secondary" id="explain">Explain results</button>
+              {% if groq_enabled %}
+                <p>Get a breakdown of your verdict and estimated FPS by preset.</p>
+              {% elif offline %}
+                <p>Start the app in online mode to use Groq.</p>
+              {% else %}
+                <p>Set <code>GROQ_API_KEY</code> in <code>.env</code> and restart the app to enable explanations.</p>
+              {% endif %}
             </div>
-            <div id="explanation-status" class="status-message" role="status"></div>
-            <div id="explanation-skeleton" class="explanation-result" aria-hidden="true" hidden>
-              <div class="skeleton-stack">{{ skeleton('long') }}{{ skeleton('wide') }}</div>
-              <div class="estimate-recommendation skeleton-stack">{{ skeleton('medium', 'skeleton-heading') }}{{ skeleton('wide') }}</div>
-              <table class="estimate-matrix">
-                <tbody>
-                  {% for _ in range(5) %}
-                    <tr>{% for _ in range(4) %}<td>{{ skeleton('medium') }}</td>{% endfor %}</tr>
-                  {% endfor %}
-                </tbody>
-              </table>
-            </div>
-            <div id="explanation" class="explanation-result" hidden></div>
-          </section>
-        {% endif %}
+            {% if groq_enabled %}
+              <button type="button" class="primary" id="explain" aria-controls="explanation">Explain results {{ icon('right') }}</button>
+            {% else %}
+              <a href="/settings#services-heading" class="button secondary">AI settings {{ icon('right') }}</a>
+            {% endif %}
+          </div>
+          <div id="explanation-status" class="status-message" role="status"></div>
+          <div id="explanation-skeleton" class="explanation-result" aria-hidden="true" hidden>
+            <div class="skeleton-stack">{{ skeleton('long') }}{{ skeleton('wide') }}</div>
+            <div class="estimate-recommendation skeleton-stack">{{ skeleton('medium', 'skeleton-heading') }}{{ skeleton('wide') }}</div>
+            <table class="estimate-matrix">
+              <tbody>
+                {% for _ in range(5) %}
+                  <tr>{% for _ in range(4) %}<td>{{ skeleton('medium') }}</td>{% endfor %}</tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <div id="explanation" class="explanation-result" hidden></div>
+        </section>
       </div>
     {% endif %}
   </main>

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
+from dotenv import dotenv_values
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -187,7 +188,10 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
     verdict_pending = {}
     saved_inventory = None
     scanned_at = None
-    api_key = os.environ.get("GROQ_API_KEY", "") if groq_key is None else groq_key
+    api_key = groq_key if groq_key is not None else os.environ.get("GROQ_API_KEY")
+    if api_key is None:
+        api_key = dotenv_values(ROOT / ".env").get("GROQ_API_KEY")
+    api_key = (api_key or "").strip()
     offline = offline or os.environ.get("CANIRUNIT_OFFLINE") == "1"
 
     def deny_network(request):

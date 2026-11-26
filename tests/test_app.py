@@ -89,6 +89,21 @@ def test_tile_verdict_matches_game_and_tracks_hardware(tmp_path):
         assert changed["results"][0]["fps"] != tile["fps"]
 
 
+def test_game_explanation_with_and_without_project_key(tmp_path, monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("CANIRUNIT_OFFLINE", raising=False)
+    monkeypatch.setattr("app.main.dotenv_values", lambda path: {"GROQ_API_KEY": "test-key"})
+    game = f"/games/{CYBERPUNK}"
+    with client(tmp_path, groq_key=None) as web:
+        assert web.get("/api/settings").json()["groq"] is True
+        assert 'id="explain"' in web.get(game).text
+    with client(tmp_path, groq_key="") as web:
+        page = web.get(game).text
+        assert 'id="explanation-panel"' in page
+        assert 'id="explain"' not in page
+        assert "AI settings" in page
+
+
 def test_steam_lookup_parse_and_stale_cache(tmp_path):
     fail = False
 

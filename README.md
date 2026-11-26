@@ -66,7 +66,7 @@ Create a `.env` file next to `launch.ps1` using [.env.example](.env.example) as 
 GROQ_API_KEY=your_groq_key_here
 ```
 
-Restart the launcher in online mode. If you start Uvicorn directly, add `--env-file .env` or set `GROQ_API_KEY` in the server environment. [Groq setup](https://console.groq.com/docs/quickstart)
+Restart the app in online mode. The launcher and direct Uvicorn starts both read the project's `.env`. A `GROQ_API_KEY` set in the server environment takes precedence. [Groq setup](https://console.groq.com/docs/quickstart)
 
 ## Data sources and attribution
 
