@@ -220,7 +220,6 @@ a.game-card:is(:hover, :focus-visible) { color: var(--text); background: var(--r
 .profile-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; overflow-wrap: anywhere; }
 .profile-value small { flex-basis: 100%; font-size: 13px; color: var(--muted); }
 #drive-heading { scroll-margin-block-start: 24px; }
-#hardware-save-status:not(:empty) { margin: 12px 0 0; }
 #hardware-form { display: grid; gap: 30px; margin-top: 30px; }
 .section-card { padding: 28px; }
 .drive-grid, .form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 20px; }
@@ -410,10 +409,6 @@ details a { font-size: 13px; }
 #game-skeleton .result-summary { background: var(--panel); }
 #game-skeleton .result-top .skeleton-icon { width: 54px; }
 #game-skeleton .requirements { table-layout: fixed; }
-.rankings-skeleton { width: 6rem; height: 9px; margin-top: 6px; }
-.skeleton-fps-number { width: 3.5rem; height: 24px; }
-.skeleton-fps-track { height: 10px; }
-.skeleton-fps-source { width: 6rem; height: 20px; margin-left: auto; border-radius: 999px; }
 
 @media (max-width: 780px) {
   .drive-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -458,7 +453,6 @@ details a { font-size: 13px; }
   .fps-table td:nth-child(2) { width: auto; text-align: right; }
   .fps-table td:nth-child(n+3) { grid-column: 1 / -1; }
   .fps-table td:last-child { width: auto; padding: 0; text-align: left; }
-  .skeleton-fps-source { margin-left: 0; }
   #game-skeleton .requirements td::before { content: none; }
   .fps-table td:last-child details { display: inline-block; margin: 0 0 0 8px; }
   .fps-table td:last-child details[open] { display: block; margin-left: 0; }

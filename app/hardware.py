@@ -345,5 +345,5 @@ def selected_profile(inventory, settings, refresh_space=False):
             "gpu": gpu, "gpu_selection": gpu_selection,
             "ram": inventory.get("ram"), "os": inventory.get("os"), "arch": inventory.get("arch"),
             "build": inventory.get("build"), "edition": inventory.get("edition"),
-            "sse42": inventory.get("sse42") if not cpu_override else None,
+            "sse42": inventory.get("sse42") if same_cpu else None,
             "tpm2": inventory.get("tpm2"), "drive": drive}

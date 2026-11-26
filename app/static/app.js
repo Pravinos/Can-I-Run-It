@@ -37,9 +37,12 @@ function skeleton(style = "") {
 const call = async (url, options = {}) => {
   const headers = {"X-Requested-With": "CanIRunIt", ...options.headers};
   const response = await fetch(url, {...options, headers});
-  const payload = await response.json();
-  if (!response.ok) throw new Error(typeof payload.detail === "string" ? payload.detail : "The request could not be completed.");
-  return payload;
+  if (response.ok) return response.json();
+  const payload = await response.json().catch((error) => {
+    if (error.name === "AbortError") throw error;
+    return null;
+  });
+  throw new Error(typeof payload?.detail === "string" ? payload.detail : "The request could not be completed.");
 };
 const option = (name, value) => {
   const item = text("option", name);
@@ -508,7 +511,7 @@ function setupGameSearch() {
     if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey &&
         !event.target.closest("input, textarea, select, [contenteditable]")) {
       event.preventDefault();
-    input.focus();
+      input.focus();
     }
   });
   document.addEventListener("visibilitychange", () => updateTyping());
@@ -584,7 +587,6 @@ async function myPc() {
     returnLink.textContent = "Back to game →";
   }
   const status = byId("pc-status");
-  const saveStatus = byId("hardware-save-status");
   const scanState = byId("scan-state");
   const setScanState = (state, value) => {
     scanState.className = "badge " + state;
@@ -654,7 +656,9 @@ async function myPc() {
   }
   function overrideState() {
     if (!currentInventory) return;
-    const adapter = currentInventory.gpus.find(({id}) => id === gpu.value) || currentInventory.gpus[0];
+    const adapters = currentInventory.gpus;
+    const adapter = gpu.value ? adapters.find(({id}) => id === gpu.value) : adapters.reduce(
+      (best, candidate) => (candidate.vram ?? 0) > (best.vram ?? 0) ? candidate : best, adapters[0]);
     for (const [input, detected] of [[cpuOverride, currentInventory.cpu], [gpuOverride, adapter?.name]]) {
       const label = input.parentElement.firstElementChild;
       const differs = input.value.trim() && input.value.trim().toLowerCase() !== detected?.trim().toLowerCase();
@@ -818,7 +822,6 @@ async function myPc() {
     busyButton(rescan, force ? "Scanning…" : null);
     setScanState("neutral", "Scanning…");
     report(status, "");
-    report(saveStatus, "");
     setHardwareLoading(true);
     try {
       const [result] = await Promise.allSettled([
@@ -1048,6 +1051,7 @@ function renderFps(rows, resolution, {initial = false, fullReveal = false, headl
     table.setAttribute("aria-label", "Average FPS by preset");
     table.createTBody();
     panel.replaceChildren(table);
+    panel.classList.remove("error");
   }
   const body = table.tBodies[0];
   const ceiling = Math.max(120, ...rows.map((row) => row.range?.[1] ?? row.fps ?? 0));
@@ -1084,7 +1088,6 @@ function renderFps(rows, resolution, {initial = false, fullReveal = false, headl
     previousGrowth?.cancel();
     const fraction = valid ? Math.max(0, fps / scale) : 0;
     number.fps = valid ? result.range || fps : undefined;
-    number.removeAttribute("aria-label");
     number.textContent = valid ? fpsLabel(result) : "No data";
     if (result.cap) number.append(text("small", "Model cap"));
     track.hidden = !valid;
@@ -1321,7 +1324,7 @@ async function gamePage(key) {
     };
     matchBackdrop();
     if ("ResizeObserver" in window) new ResizeObserver(matchBackdrop).observe(byId("main"));
-    displayedResolution = "1080p";
+    displayedResolution = hasFps(data.fpsRows) ? "1080p" : null;
     report(fpsStatus, "1080p · By graphics preset");
     resolution.addEventListener("change", reloadFps);
     const explain = byId("explain");
@@ -1464,8 +1467,10 @@ async function settingsPage() {
     if (!result.groq) groq.append(text("span", "Set GROQ_API_KEY before launch", "cell-note"));
     definition(services, "Groq", groq);
     definition(services, "Network", result.offline ? "Offline mode" : "Online providers enabled");
-    button.addEventListener("click", () => refresh(["catalog", "benchmarks", "rankings"]));
-    button.disabled = false;
+    if (!result.offline) {
+      button.addEventListener("click", () => refresh(["catalog", "benchmarks", "rankings"]));
+      button.disabled = false;
+    }
     report(status, "");
   } catch (error) {
     report(status, error.message, true);

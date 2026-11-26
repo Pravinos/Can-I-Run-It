@@ -472,6 +472,17 @@ def test_measured_filter_and_csv():
     assert csv_fps(row, {**GPU, "name": "RTX 4060 Laptop GPU"}) is None
 
 
+def test_malformed_benchmark_rows_do_not_hide_valid_measurements():
+    game = {"name": "Cyberpunk 2077", "year": 2020}
+    row = {"game": game["name"], "game_year": 2020, "gpu_name": GPU["name"], "form_factor": "desktop",
+           "vram_gb": 8, "resolution": "1080p", "graphics_preset": "High", "avg_fps": 58,
+           "os": "windows", "upscaling": "native", "frame_generation": False, "game_type": "game",
+           "synthetic": False, "date": "2026-01-01"}
+    records = [row, {**row, "game": None}, {**row, "gpu_name": []}, {**row, "metrics": [1]},
+               {**row, "form_factor": None}, {**row, "date": 2026}, {**row, "avg_fps": 10**400}]
+    assert measured_rows({"records": records}, game, GPU, "1080p", None)["High"]["fps"] == 58
+
+
 def test_fpshq_range_and_stale_cache(tmp_path):
     fail = False
     error_preset = "low"
@@ -488,8 +499,12 @@ def test_fpshq_range_and_stale_cache(tmp_path):
             }
             return httpx.Response(200, json={"results": data[params["type"]]})
         assert params["cpu"] == "ryzen-5-1600"
-        if params["preset"] == error_preset or fail:
+        if params["preset"] == error_preset:
             return httpx.Response(429)
+        if fail:
+            return httpx.Response(200, json={"ok": True, "game": {"slug": params["game"]},
+                "gpu": {"slug": params["gpu"]}, "cpu": {"slug": params["cpu"]},
+                "resolution": None, "preset": params["preset"], "source": "prediction", "fps": 58})
         return httpx.Response(200, json={"ok": True, "game": {"slug": params["game"]}, "gpu": {"slug": params["gpu"]},
             "cpu": {"slug": params["cpu"]}, "resolution": params["res"], "preset": params["preset"],
             "source": "prediction", "basis": "model", "fps": 58, "fps_range": [47, 72]})
@@ -581,6 +596,14 @@ def test_groq_schema_and_suggestion_validation(tmp_path, monkeypatch):
 def test_overlay_does_not_inherit_another_gpus_vram():
     result = selected_profile(INVENTORY, {"gpu_id": "nvidia", "gpu_override": "RTX 3060"})
     assert result["gpu"]["vram"] is None and result["gpu"]["dx12"] is None
+
+
+def test_cpu_override_preserves_features_for_the_detected_model():
+    inventory = {**INVENTORY, "sse42": True, "cpu_cores": 6}
+    same = selected_profile(inventory, {"cpu_override": inventory["cpu"].lower()})
+    other = selected_profile(inventory, {"cpu_override": "Ryzen 5 7600"})
+    assert same["sse42"] is True and same["cpu_cores"] == 6
+    assert other["sse42"] is None and other["cpu_cores"] is None
 
 
 def test_league_profile_with_duplicate_gpus_and_reserved_vram(tmp_path, monkeypatch):

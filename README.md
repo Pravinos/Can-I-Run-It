@@ -116,6 +116,4 @@ node tests/browser-smoke.cjs
 
 Rebuild the bundled CPU rendering reference from a Blender snapshot with `python -m scripts.build_cpu_reference <snapshot.zip> data/cpu-rendering.csv`. The source archive used for the bundled file has SHA-256 `593c6e77105d6e6162b8a4234fae422294b39cf951ff41fd9f613fb92bc87878`.
 
-See the [project plan](docs/project-plan.md), [acceptance criteria](docs/acceptance-criteria.md), and [implementation agent prompt](docs/implementation-agent-prompt.md).
-
 </details>

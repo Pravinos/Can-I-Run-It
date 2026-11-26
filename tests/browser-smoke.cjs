@@ -62,6 +62,11 @@ const {chromium} = require('playwright');
     const adapters = await page.locator('#gpu-select option').count();
     assert(adapters > 1);
     assert.equal(await page.getByLabel('Evaluation GPU').inputValue(), '');
+    const automaticGpu = page.locator('#active-profile .profile-value strong').first();
+    const gpuOverride = page.getByLabel('GPU model override');
+    await gpuOverride.fill((await automaticGpu.textContent()).replace(/ · Adapter \d+$/, ''));
+    assert.equal(await page.locator('label:has(#gpu-override) .override-chip').count(), 0);
+    await gpuOverride.clear();
     await page.getByLabel('Evaluation GPU').selectOption({index: 1});
     await page.getByRole('button', {name: 'Save hardware'}).click();
     await page.getByText('Hardware settings saved', {exact: true}).waitFor();
@@ -74,8 +79,11 @@ const {chromium} = require('playwright');
     await page.getByRole('heading', {name: 'Requirements', exact: true}).waitFor();
     const width = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
     assert(width[0] <= width[1], 'Mobile viewport overflow');
-    await page.getByRole('link', {name: 'Settings'}).click();
-    await page.getByText(/^(Offline mode|Online providers enabled)$/).waitFor();
+    await page.getByRole('link', {name: 'Settings', exact: true}).click();
+    const networkMode = page.getByText(/^(Offline mode|Online providers enabled)$/);
+    await networkMode.waitFor();
+    assert.equal(await page.getByRole('button', {name: 'Refresh data'}).isDisabled(),
+      (await networkMode.textContent()) === 'Offline mode');
     await page.getByRole('link', {name: 'Blender Open Data', exact: true}).waitFor();
     await page.emulateMedia({reducedMotion: 'reduce'});
     await page.getByRole('link', {name: 'Games', exact: true}).click();
@@ -97,6 +105,19 @@ const {chromium} = require('playwright');
     assert.equal(await page.getByRole('button', {name: 'Check this game'}).count(), 1);
     await field.press('Enter');
     await page.waitForURL('**/games/1091500');
+
+    await page.route('**/games/1091500/result', async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      await route.fulfill({response, json: {...data, fpsRows: [], headlineFps: null}});
+    });
+    await page.route('**/fps?resolution=1440p', (route) => route.fulfill({status: 500, body: 'Server error'}));
+    await page.reload();
+    await page.getByRole('radio', {name: '1080p'}).press('ArrowRight');
+    await page.locator('#fps-results.error').getByText('The request could not be completed.').waitFor();
+    await page.getByRole('radio', {name: '1440p'}).press('ArrowRight');
+    await page.locator('#fps-4K-high .fps-number [aria-label="34"]').waitFor();
+    assert.equal(await page.locator('#fps-results.error').count(), 0);
     assert.deepEqual(errors, []);
     console.log('Browser workflow verified at 1280px and 390px. Detected ' + (adapters - 1) + ' GPUs.');
   } finally {

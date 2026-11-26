@@ -2,6 +2,7 @@ import asyncio
 import json
 import math
 import re
+import sys
 import time
 from urllib.parse import urlsplit
 
@@ -39,7 +40,9 @@ def steam_id(url):
 
 
 def num(value):
-    return value if type(value) in (int, float) and math.isfinite(value) and value > 0 else None
+    if type(value) is int:
+        return value if 0 < value <= sys.float_info.max else None
+    return value if type(value) is float and math.isfinite(value) and value > 0 else None
 
 
 def source_url(value, host, fallback):
@@ -97,6 +100,9 @@ def measured_rows(data, game, gpu, resolution, cpu):
     wanted = gpu_identity(gpu.get("name"))
     if not wanted:
         return {}
+    title = _bench_title(game["name"])
+    cpu_model = cpu_identity(cpu)
+    expected_form = {"desktop": "desktop", "mobile": "laptop", "integrated": "integrated"}[wanted[1]]
     matches = {}
     for row in data.get("records", []):
         if not isinstance(row, dict) or row.get("synthetic") is not False:
@@ -104,19 +110,23 @@ def measured_rows(data, game, gpu, resolution, cpu):
         if row.get("os") != "windows" or row.get("resolution") != resolution or row.get("game_type") != "game":
             continue
         upscaling = row.get("upscaling")
-        metrics = row.get("metrics") or {}
+        metrics = row.get("metrics")
+        if metrics is None:
+            metrics = {}
+        if not isinstance(metrics, dict):
+            continue
         if upscaling not in ("", "native", "Native", "off", "Off") or metrics.get("preset_upscaling") or row.get("frame_generation") is not False:
             continue
         if row.get("ray_tracing") or row.get("preset_ray_tracing"):
             continue
-        if _bench_title(row.get("game", "")) != _bench_title(game["name"]):
+        game_name, gpu_name, form = (row.get(key) for key in ("game", "gpu_name", "form_factor"))
+        if not all(isinstance(value, str) for value in (game_name, gpu_name, form)):
+            continue
+        if _bench_title(game_name) != title:
             continue
         if game.get("year") and row.get("game_year") and str(game["year"]) != str(row["game_year"]):
             continue
-        if gpu_identity(row.get("gpu_name")) != wanted:
-            continue
-        expected_form = {"desktop": "desktop", "mobile": "laptop", "integrated": "integrated"}[wanted[1]]
-        if row.get("form_factor", "").casefold() != expected_form:
+        if form.casefold() != expected_form or gpu_identity(gpu_name) != wanted:
             continue
         vram_gb = num(row.get("vram_gb"))
         if expected_form != "integrated" and (not vram_gb or not same_vram(gpu.get("vram"), vram_gb * GIB)):
@@ -124,12 +134,14 @@ def measured_rows(data, game, gpu, resolution, cpu):
         preset, avg = row.get("graphics_preset"), num(row.get("avg_fps"))
         if preset not in PRESETS or avg is None:
             continue
-        details = [row.get("gpu_name"), row.get("cpu"), row.get("memory_type")]
+        benchmark_cpu = row.get("cpu") if isinstance(row.get("cpu"), str) else None
+        details = [gpu_name, benchmark_cpu, row.get("memory_type")]
         if num(row.get("memory_gb")):
             details.append(f'{row["memory_gb"]} GB RAM')
         details.extend([row.get("os_detail") or "Windows", "Native", "Frame generation off"])
-        rank = (bool(cpu_identity(cpu) and cpu_identity(cpu) == cpu_identity(row.get("cpu"))),
-                row.get("source") == "official", row.get("date") or "")
+        date = row.get("date")
+        rank = (bool(cpu_model and cpu_model == cpu_identity(benchmark_cpu)),
+                row.get("source") == "official", date if isinstance(date, str) else "")
         if preset not in matches or rank > matches[preset][0]:
             matches[preset] = (rank, {"status": "measured", "fps": avg, "low": num(row.get("p1_low")),
                                      "source": "Open GPU Benchmarks", "url": BENCHMARK + "/benchmarks/",
@@ -485,14 +497,16 @@ class Providers:
             for field, expected in (("game", game), ("gpu", gpu), ("cpu", cpu)):
                 if expected and (not isinstance(raw.get(field), dict) or raw[field].get("slug") != expected):
                     raise ProviderError("FPSHQ returned a mismatched hardware or game identifier.")
-            if raw.get("resolution", "").lower() != resolution.lower() or raw.get("preset", "").lower() != preset.lower():
+            settings = (("resolution", resolution), ("preset", preset))
+            if any(not isinstance(raw.get(field), str) or raw[field].casefold() != expected.casefold()
+                   for field, expected in settings):
                 raise ProviderError("FPSHQ returned mismatched settings.")
-            if raw.get("source") not in {"benchmark", "prediction"}:
+            if raw.get("source") not in ("benchmark", "prediction"):
                 raise ProviderError("FPSHQ returned unknown provenance.")
             span = raw.get("fps_range")
             span = (span if isinstance(span, list) and len(span) == 2 and all(num(value) for value in span)
                     and span[0] < span[1] else None)
-            measured = raw["source"] == "benchmark" and raw.get("basis") in {None, "measured"}
+            measured = raw["source"] == "benchmark" and raw.get("basis") in (None, "measured")
             return {"status": "measured" if measured else "estimated", "fps": raw["fps"], "range": span,
                     "low": num(raw.get("fps_1pct_low")), "source": "FPSHQ",
                     "url": source_url(raw.get("url"), "fpshq.com", "https://fpshq.com/en/api-docs/"),
