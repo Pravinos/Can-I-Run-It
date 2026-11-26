@@ -153,6 +153,25 @@ def compatibility(game, profile, rankings):
             for tier, requirements in game["tiers"].items()}
 
 
+def verdict_status(tiers):
+    minimum, recommended = (tiers[name]["status"] for name in ("minimum", "recommended"))
+    if minimum == "fail":
+        return "below"
+    if minimum == "pass":
+        return "runs" if recommended == "pass" else "playable"
+    return "unknown"
+
+
+def headline_fps(rows):
+    preset_order = ("Low", "Medium", "High", "Ultra")
+    candidates = [(row["range"][0] if row.get("range") else row.get("fps"), row)
+                  for row in rows if row["status"] in {"measured", "estimated"}]
+    candidates = [(fps, row) for fps, row in candidates if isinstance(fps, (int, float))]
+    candidates.sort(key=lambda pair: preset_order.index(pair[1]["preset"]), reverse=True)
+    return next((row for fps, row in candidates if fps >= 60),
+                max(candidates, key=lambda pair: pair[0], default=(None, None))[1])
+
+
 def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offline=False):
     default_data = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "CanIRunIt"
     data_path = db_path or Path(os.environ.get("CANIRUNIT_DATA_DIR", default_data)) / "app.sqlite3"
@@ -305,6 +324,26 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         game, profile = await game_and_profile(request, key)
         rankings = await request.app.state.providers.rankings_for(game, profile)
         return compatibility(game, profile, rankings)
+
+    async def game_result(provider, game, profile):
+        rankings = provider.rankings()
+        tiers = compatibility(game, profile, rankings)
+        pending = any(row["key"] in {"cpu", "gpu"} and row["status"] == "unknown"
+                      for tier in tiers.values() for row in tier["rows"])
+        fps_task = provider.fps(game, profile, "1080p")
+        if pending:
+            rows, rankings = await asyncio.gather(fps_task, provider.rankings_for(game, profile))
+            tiers = compatibility(game, profile, rankings)
+        else:
+            rows = await fps_task
+        return {"tiers": tiers, "status": verdict_status(tiers), "fpsRows": rows,
+                "headlineFps": headline_fps(rows)}
+
+    @app.get("/api/games/{key}/result")
+    async def result(request: Request, key: str):
+        game, profile = await game_and_profile(request, key)
+        result = await game_result(request.app.state.providers, game, profile)
+        return {**result, "game": {name: value for name, value in game.items() if name != "row"}, "profile": profile}
 
     @app.get("/api/games/{key}/fps")
     async def fps(request: Request, key: str, resolution: Literal["1080p", "1440p", "4K"] = "1080p"):

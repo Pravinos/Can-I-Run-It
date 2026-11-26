@@ -606,23 +606,19 @@ function details(label, content, url) {
   return block;
 }
 
-function needsRanking(row) {
-  return (row.key === "cpu" || row.key === "gpu") && row.status === "unknown";
-}
-
 const requirementRowId = (key) => "requirement-" + key.replace(":", "-");
 
-function renderCompatibility(data, tiers, rankingsPending = false) {
+function renderCompatibility(data, tiers, entrance = false) {
   const {minimum, recommended} = tiers;
   let headline = "Compatibility is unverified";
   let description = "Review the individual checks and source details below.";
   let shortfallTier;
   let tone = "unknown";
-  if (minimum.status === "pass") {
+  if (["runs", "playable"].includes(data.status)) {
     headline = "Meets minimum requirements";
     description = "All minimum checks pass.";
     tone = "pass";
-    if (recommended.status === "pass") {
+    if (data.status === "runs") {
       headline = "Meets recommended requirements";
       description = "All minimum and recommended checks pass.";
     } else if (recommended.status === "fail") {
@@ -630,7 +626,7 @@ function renderCompatibility(data, tiers, rankingsPending = false) {
       shortfallTier = "recommended";
       tone = "mixed";
     }
-  } else if (minimum.status === "fail") {
+  } else if (data.status === "below") {
     headline = "Below minimum requirements";
     description = "";
     shortfallTier = "minimum";
@@ -686,7 +682,11 @@ function renderCompatibility(data, tiers, rankingsPending = false) {
       const summary = text("div", "", "checks");
       summary.setAttribute("aria-hidden", "true");
       const rowsByKey = profiles[key === "minimum" ? 0 : 1];
-      for (const component of keys) summary.append(text("span", "", rowsByKey.get(component)?.status || "missing"));
+      for (const [index, component] of [...keys].entries()) {
+        const pip = text("span", "", rowsByKey.get(component)?.status || "missing");
+        pip.style.setProperty("--i", Math.min(index, 7));
+        summary.append(pip);
+      }
       card.append(summary);
       const passed = tier.rows.filter((row) => row.status === "pass").length;
       const failed = tier.rows.filter((row) => row.status === "fail");
@@ -718,7 +718,18 @@ function renderCompatibility(data, tiers, rankingsPending = false) {
       else td.append(badge("missing", "Unspecified", false));
       if (component?.approximate) td.append(text("span", "Approximate · " + component.score_source, "cell-note"));
       if (component?.reason) td.append(text("span", component.reason, "cell-note"));
-      if (rankingsPending && component && needsRanking(component)) td.append(skeleton("rankings-skeleton"));
+      const space = component?.space;
+      if (space?.needed != null && space.free != null) {
+        const over = space.needed > space.free;
+        const meter = text("span", "", "storage-meter " + (over ? "fail" : "pass"));
+        const fill = text("span");
+        fill.style.transform = "scaleX(" + Math.min(1, space.needed / Math.max(1, space.free)) + ")";
+        meter.setAttribute("aria-hidden", "true");
+        meter.append(fill);
+        td.append(text("span", gib(space.needed) + " needed · " + gib(space.free) + " free",
+          "cell-note" + (over ? " error" : "")), meter);
+        if (entrance) whenVisible(meter, () => motion(fill, [{transform: "scaleX(0)"}, {transform: fill.style.transform}], "dur-number-update"));
+      }
     }
   }
   const source = text("div", "", "requirement-source");
@@ -728,6 +739,7 @@ function renderCompatibility(data, tiers, rankingsPending = false) {
   }
   const target = byId("requirements");
   target.replaceChildren(keys.size ? comparison : text("p", "Requirements are unavailable.", "empty-row"), source);
+  if (entrance) Array.from(body.rows).slice(0, 8).forEach((row, index) => revealOnScroll(row, index, "translateY(12px)", "stagger-short"));
   if (focusedId?.startsWith("requirement-") || focusedId?.startsWith("jump-requirement-")) {
     const focused = byId(focusedId) || byId(focusedId.replace(/^jump-/, ""));
     focused?.focus({preventScroll: true});
@@ -738,113 +750,122 @@ const fpsRowId = (resolution, preset) => "fps-" + resolution + "-" + preset.toLo
 const fpsValue = (result) => result.range?.[0] ?? result.fps;
 const fpsLabel = (result) => result.range ? result.range.join("–") : result.fps ?? "—";
 const hasFps = (rows) => rows.some((row) => Number.isFinite(fpsValue(row)));
-function renderFps(rows, resolution) {
+function pickPreset(rows) {
+  const available = rows.filter((row) => ["measured", "estimated"].includes(row.status) && Number.isFinite(fpsValue(row)));
+  available.sort((a, b) => PERFORMANCE_PRESETS.indexOf(b.preset) - PERFORMANCE_PRESETS.indexOf(a.preset));
+  return available.find((row) => fpsValue(row) >= 60) ||
+    available.reduce((best, row) => !best || fpsValue(row) > fpsValue(best) ? row : best, null);
+}
+
+function renderFps(rows, resolution, {initial = false, fullReveal = false, headline = pickPreset(rows)} = {}) {
   const panel = byId("fps-results");
-  const previousTracks = new Map();
-  if (!reducedMotion.matches) {
-    for (const track of panel.querySelectorAll(".fps-track")) {
-      const {left, width} = track.getBoundingClientRect();
-      if (!width) continue;
-      previousTracks.set(track.dataset.preset, {
-        fill: track.firstElementChild.getBoundingClientRect().width / width,
-        tick: (track.lastElementChild.getBoundingClientRect().left - left) / width,
-      });
-    }
+  let table = panel.querySelector("table");
+  if (!table) {
+    table = text("table", "", "fps-table");
+    table.setAttribute("aria-label", "Average FPS by preset");
+    table.createTBody();
+    panel.replaceChildren(table);
   }
-  const node = text("table", "", "fps-table");
-  node.setAttribute("aria-label", "Average FPS by preset");
-  const body = node.createTBody();
+  const body = table.tBodies[0];
   const ceiling = Math.max(120, ...rows.map((row) => row.range?.[1] ?? row.fps ?? 0));
   const scale = Math.ceil(ceiling / 60) * 60;
   let tickLabeled = false;
-  const transitions = [];
-  for (const result of rows) {
-    const row = body.insertRow();
-    row.id = fpsRowId(resolution, result.preset);
-    row.tabIndex = -1;
-    column(row, result.preset);
-    if (result.status === "loading") {
-      row.insertCell().append(skeleton("skeleton-fps-number"));
-      row.insertCell().append(skeleton("skeleton-fps-track"));
-      row.insertCell().append(skeleton("skeleton-fps-source"));
-      continue;
-    }
-    const number = text("strong", fpsLabel(result), "fps-number");
-    if (result.cap) number.append(text("small", "Model cap"));
-    row.insertCell().append(number);
-    const chart = row.insertCell();
-    chart.setAttribute("aria-hidden", "true");
-    const fps = fpsValue(result);
-    if (Number.isFinite(fps)) {
-      const track = text("div", "", "fps-track " + (fps >= 60 ? "pass" : fps >= 30 ? "unknown" : "fail"));
-      track.dataset.preset = result.preset;
-      const fill = text("span", "", "fps-fill");
-      const fillFraction = Math.max(0, fps / scale);
-      const fillTransform = "scaleX(" + fillFraction + ")";
-      fill.style.transform = fillTransform;
-      const tick = text("span", "", "fps-tick");
-      const tickFraction = 60 / scale;
-      tick.style.left = tickFraction * 100 + "%";
-      if (!tickLabeled) {
-        tick.append(text("span", "60 FPS", "fps-tick-label"));
-        track.classList.add("has-tick-label");
-        tickLabeled = true;
-      }
-      if (!reducedMotion.matches) {
-        const previous = previousTracks.get(result.preset) || {fill: 0, tick: tickFraction};
-        transitions.push({fill, fillTransform, fillFraction, tick, tickFraction, previous});
-      }
-      track.append(fill, tick);
+  const play = [];
+  for (const [index, preset] of PERFORMANCE_PRESETS.entries()) {
+    const result = rows.find((item) => item.preset === preset) || {preset, status: "unavailable"};
+    let row = body.rows[index];
+    if (!row) {
+      row = body.insertRow();
+      row.tabIndex = -1;
+      column(row, preset);
+      row.insertCell().append(text("strong", "", "fps-number"));
+      const chart = row.insertCell();
+      chart.setAttribute("aria-hidden", "true");
+      const track = text("div", "", "fps-track");
+      track.append(text("span", "", "fps-fill"), text("span", "", "fps-tick"));
       chart.append(track);
+      row.insertCell();
     }
-    const source = row.insertCell();
-    source.append(badge(result.status));
+    row.id = fpsRowId(resolution, preset);
+    const [numberCell, chart, source] = [...row.cells].slice(1);
+    const number = numberCell.firstElementChild;
+    const track = chart.firstElementChild;
+    const [fill, tick] = track.children;
+    const fps = fpsValue(result);
+    const valid = Number.isFinite(fps);
+    const previous = number.fps;
+    const previousScale = fill.dataset.scale || 0;
+    const fraction = valid ? Math.max(0, fps / scale) : 0;
+    number.fps = valid ? result.range || fps : undefined;
+    number.removeAttribute("aria-label");
+    number.textContent = valid ? fpsLabel(result) : "No data";
+    if (result.cap) number.append(text("small", "Model cap"));
+    track.hidden = !valid;
+    track.className = "fps-track " + (fps >= 60 ? "pass" : fps >= 30 ? "unknown" : "fail");
+    fill.style.transform = "scaleX(" + fraction + ")";
+    fill.dataset.scale = fraction;
+    tick.style.left = (60 / scale) * 100 + "%";
+    tick.replaceChildren();
+    if (valid && !tickLabeled) {
+      tick.append(text("span", "60 FPS", "fps-tick-label"));
+      track.classList.add("has-tick-label");
+      tickLabeled = true;
+    }
+    if (valid) play.push(() => {
+      const duration = initial ? "dur-number" : "dur-number-update";
+      const delay = initial ? index * motionTime("stagger-bar") : 0;
+      const numberValue = text("span");
+      number.replaceChildren(numberValue);
+      if (result.cap) number.append(text("small", "Model cap"));
+      animateNumber(numberValue, result.range || fps, {previous, delay, duration, format: formatFps});
+      const growth = motion(fill, [{transform: "scaleX(" + previousScale + ")"}, {transform: fill.style.transform}],
+        duration, {delay, fill: "backwards"});
+      if (fps >= 60) growth?.finished.then(() => {
+        tick.classList.remove("tick-flash");
+        motion(tick, [{opacity: 0}, {opacity: 1}, {opacity: 0}], "dur-tick");
+      }, () => {});
+    });
+    else if (!initial && previous !== undefined) motion(number, [{opacity: .35}, {opacity: 1}], "dur-state");
+    source.replaceChildren(badge(result.status));
     if (result.source) {
       const parts = [result.details, result.low ? "1% low: " + result.low + " FPS" : "", result.stale ? "Cached " + stamp(result.updated) : ""];
       source.append(details(result.source, parts.filter(Boolean).join(" · "), result.url));
     }
   }
-  const unavailable = rows.find((row) => row.status === "unavailable");
-  panel.classList.remove("error");
-  panel.replaceChildren(node);
-  const timing = {duration: 280, easing: "cubic-bezier(.2, .75, .25, 1)"};
-  for (const {fill, fillTransform, fillFraction, tick, tickFraction, previous} of transitions) {
-    if (Math.abs(previous.fill - fillFraction) > .001) {
-      fill.animate([{transform: "scaleX(" + previous.fill + ")"}, {transform: fillTransform}], timing);
-    }
-    if (Math.abs(previous.tick - tickFraction) > .001) {
-      tick.animate([{left: previous.tick * 100 + "%"}, {left: tick.style.left}], timing);
-    }
-  }
-  if (hasFps(rows)) {
-    panel.append(text("p", "Scale: 0–" + scale + " FPS · Bars use the lower end of ranges", "fps-note"));
-  }
-  if (unavailable?.details) panel.append(text("p", unavailable.details, "fps-note"));
-  const available = rows.filter((row) => ["measured", "estimated"].includes(row.status) && Number.isFinite(fpsValue(row)));
-  available.sort((a, b) => PERFORMANCE_PRESETS.indexOf(b.preset) - PERFORMANCE_PRESETS.indexOf(a.preset));
-  const smooth = available.find((row) => fpsValue(row) >= 60);
-  const closest = available.reduce((best, row) => !best || fpsValue(row) > fpsValue(best) ? row : best, null);
-  const preset = smooth || closest;
+  const run = () => {
+    if (panel.fpsRevision === rows) play.forEach((animate) => animate());
+  };
+  panel.fpsRevision = rows;
+  if (initial) whenVisible(panel, run, .4);
+  else run();
+  panel.querySelectorAll(".fps-note").forEach((node) => node.remove());
+  if (hasFps(rows)) panel.append(text("p", "Scale: 0–" + scale + " FPS · Bars use the lower end of ranges", "fps-note"));
+  const unavailable = rows.find((row) => row.status === "unavailable" && row.details);
+  if (unavailable) panel.append(text("p", unavailable.details, "fps-note"));
+
   const highlight = byId("best-preset");
-  if (!preset) {
-    highlight.replaceChildren(text("p", rows.some((row) => row.status === "loading") ?
-      "Loading FPS…" : "FPS unavailable · " + resolution, "preset-note"));
-    if (!rows.some((row) => row.status === "loading")) revealUpdate(highlight);
+  if (!headline) {
+    highlight.previousFps = undefined;
+    highlight.replaceChildren(text("p", "No data · " + resolution, "preset-note"));
     return;
   }
-  const value = text("p", fpsLabel(preset), "preset-value");
-  value.append(text("span", " FPS", "preset-unit"));
-  const metadata = [BADGES[preset.status][1], resolution, preset.preset];
-  if (preset.cap) metadata.push("Model cap");
+  const value = text("p", "", "preset-value");
+  const digits = text("span");
+  const next = headline.range || headline.fps;
+  const previous = highlight.previousFps;
+  highlight.previousFps = next;
+  value.append(digits, text("span", " FPS", "preset-unit"));
+  const metadata = [BADGES[headline.status][1], resolution, headline.preset];
+  if (headline.cap) metadata.push("Model cap");
   highlight.replaceChildren(value, text("p", metadata.join(" · "), "preset-note"));
-  if (smooth) {
-    highlight.append(text("p", "Best preset for 60 FPS", "preset-context"));
-  } else {
-    const overlapsTarget = available.some((row) => row.range?.[1] >= 60);
-    highlight.append(text("p", overlapsTarget ? "Lower estimates are below 60 FPS" : "No preset reaches 60 FPS", "preset-context"));
-  }
-  revealUpdate(highlight);
+  if (initial && !fullReveal) digits.textContent = formatFps(next);
+  else animateNumber(digits, next, {previous, format: formatFps, duration: initial ? "dur-number" : "dur-number-update",
+    delay: fullReveal ? motionTime("delay-fps") : 0});
+  highlight.append(text("p", fpsValue(headline) >= 60 ? "Best preset for 60 FPS" :
+    rows.some((row) => row.range?.[1] >= 60) ? "Lower estimates are below 60 FPS" : "No preset reaches 60 FPS", "preset-context"));
 }
+const formatFps = (value) => Array.isArray(value) ? value.join("–") : String(value);
+
 function setupExplanationHelp() {
   const trigger = byId("explanation-info");
   if (!trigger) return;
@@ -957,9 +978,6 @@ async function gamePage(key) {
     const selected = resolution.querySelector(":checked").value;
     fpsResults.setAttribute("aria-busy", "true");
     report(fpsStatus, "Loading " + selected + "…" + (displayedResolution ? " Showing " + displayedResolution + "." : ""));
-    if (!displayedResolution) {
-      renderFps(PERFORMANCE_PRESETS.map((preset) => ({preset, status: "loading"})), selected);
-    }
     try {
       const rows = await call(gameApi(key, "fps") + "?resolution=" + encodeURIComponent(selected), {signal: fpsRequest.signal});
       if (captured === sequence) {
@@ -984,11 +1002,11 @@ async function gamePage(key) {
     }
   }
   try {
-    const data = await call(gameApi(key, "compatibility"));
+    const data = await call(gameApi(key, "result"));
     rememberGame(data.game);
     byId("game-title").textContent = data.game.name;
     const artwork = steamArtwork(data.game, "game-heading-art");
-    if (artwork) byId("game-heading").prepend(artwork);
+    if (artwork) byId("game-backdrop").append(artwork);
     document.title = data.game.name + " · Can I Run It?";
     const publisher = link(data.game.source, data.game.url);
     publisher.className = "source-link";
@@ -996,12 +1014,22 @@ async function gamePage(key) {
     source.replaceChildren(publisher, text("span",
       [data.profile.gpu?.name ? "Evaluated on " + data.profile.gpu.name : "No evaluation GPU detected",
         data.game.partial && "Partial data", data.game.stale && "Cached " + stamp(data.game.updated)].filter(Boolean).join(" · ")));
-    const rankingsPending = Object.values(data.tiers).some((tier) => tier.rows.some(needsRanking));
-    renderCompatibility(data, data.tiers, rankingsPending);
+    const fullReveal = sessionOnce("verdict:" + data.game.id);
+    byId("main").classList.add(fullReveal ? "verdict-entrance" : "verdict-return");
+    renderCompatibility(data, data.tiers, true);
     byId("game-content").hidden = false;
+    renderFps(data.fpsRows, "1080p", {initial: true, headline: data.headlineFps, fullReveal});
+    const matchBackdrop = () => {
+      const main = byId("main");
+      const height = byId("game-summary").getBoundingClientRect().bottom - main.getBoundingClientRect().top;
+      main.style.setProperty("--backdrop-height", Math.max(0, height) + "px");
+    };
+    matchBackdrop();
+    if ("ResizeObserver" in window) new ResizeObserver(matchBackdrop).observe(byId("main"));
+    displayedResolution = "1080p";
+    report(fpsStatus, "1080p · By graphics preset");
+    orderPerformancePanels(hasFps(data.fpsRows));
     resolution.addEventListener("change", reloadFps);
-    reloadFps();
-    let explanationApplied = false;
     const explain = byId("explain");
     explain?.addEventListener("click", async () => {
       const output = byId("explanation");
@@ -1018,10 +1046,7 @@ async function gamePage(key) {
         renderExplanation(output, result);
         status.classList.add("visually-hidden");
         report(status, "AI performance estimates ready.");
-        if (result.tiers) {
-          explanationApplied = true;
-          renderCompatibility(data, result.tiers);
-        }
+        if (result.tiers) renderCompatibility(data, result.tiers);
       } catch (error) {
         output.hidden = true;
         status.classList.remove("visually-hidden");
@@ -1032,16 +1057,6 @@ async function gamePage(key) {
         if (focused && document.activeElement === document.body) explain.focus();
       }
     });
-    if (rankingsPending) {
-      const status = byId("rankings-status");
-      report(status, "Checking hardware rankings…");
-      call(gameApi(key, "rankings")).then((tiers) => {
-        if (!explanationApplied) renderCompatibility(data, tiers);
-      }).catch(() => {}).finally(() => {
-        byId("requirements").querySelectorAll(".rankings-skeleton").forEach((node) => node.remove());
-        report(status, "");
-      });
-    }
   } catch (error) {
     byId("game-title").textContent = "Game unavailable";
     report(source, error.message, true);

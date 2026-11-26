@@ -433,7 +433,9 @@ def evaluate(tier, profile, rankings, partial=False):
                 requirement += " (64-bit)"
             rows.append(_row(key, requirement, profile.get("os"), _os(requirement, profile)))
         elif key == "storage":
-            rows.append(_row(key, requirement, " · ".join(filter(None, [drive.get("id"), quantity(drive.get("free")), drive.get("media")])), _storage(requirement, drive)))
+            row = _row(key, requirement, " · ".join(filter(None, [drive.get("id"), quantity(drive.get("free")), drive.get("media")])), _storage(requirement, drive))
+            row["space"] = {"needed": size(requirement), "free": drive.get("free")}
+            rows.append(row)
         elif key == "directx":
             version = _directx_version(requirement.strip())
             state = _directx_support(gpu, version) if version else None
