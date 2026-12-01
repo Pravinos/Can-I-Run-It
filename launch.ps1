@@ -11,7 +11,17 @@ $portProbe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 8000)
 try {
     $portProbe.Start()
 } catch {
-    throw 'Port 8000 is already in use. Stop the other local server and rerun launch.ps1.'
+    if (-not ($NoBrowser -or $Offline)) {
+        $runningApp = $null
+        try {
+            $runningApp = Invoke-RestMethod -Uri "$url/api/health" -TimeoutSec 1
+        } catch {}
+        if ($runningApp.app -eq 'CanIRunIt') {
+            Start-Process $url
+            return
+        }
+    }
+    throw 'Port 8000 is already in use. Stop the other local server and try again.'
 } finally {
     $portProbe.Stop()
 }

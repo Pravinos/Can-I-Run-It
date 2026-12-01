@@ -6,15 +6,19 @@ Check whether your Windows PC meets a game's minimum and recommended requirement
 
 ## Get started on Windows
 
-On Windows 11 x64, install 64-bit Python 3.13 and open PowerShell in this project's folder. Run these commands for the first setup:
+On a fresh checkout, install 64-bit Python 3.13 on Windows 11 x64. Open PowerShell in the project folder and run:
 
 ```powershell
 py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\launch.ps1
+.\scripts\build-windows-launcher.ps1
 ```
 
-The launcher opens [Can I Run It?](http://127.0.0.1:8000) in your browser. On later visits, run `.\launch.ps1` again. Keep PowerShell open while using the app and press **Ctrl+C** there to stop it.
+The build script uses the Windows .NET Framework C# compiler to create **CanIRunIt.exe** in the project folder. The executable includes the [app's lightning icon](scripts/CanIRunIt.ico) and uses the project's `.venv` and `launch.ps1`.
+
+Double-click **CanIRunIt.exe** to open the app in your default browser. You can create a desktop shortcut that points to the executable in the project folder. Keep the launcher window open while you use the app and press **Ctrl+C** there to stop it.
+
+You can also run `.\launch.ps1` to start the app at [127.0.0.1:8000](http://127.0.0.1:8000).
 
 If PowerShell blocks the launcher script, start the server directly and open the address above:
 
@@ -67,9 +71,9 @@ The on-screen guide marks 60 FPS or higher as **smooth**, 30–59 FPS as **playa
 
 ## Offline mode and local data
 
-Run `.\launch.ps1 -Offline` to use bundled and previously cached data. You can still scan your hardware, search the bundled catalog, and view checks and FPS results covered by local data. Uncached Steam lookups and charts, online refreshes, and Groq explanations require online mode.
+Run `.\CanIRunIt.exe -Offline` or `.\launch.ps1 -Offline` from PowerShell to use bundled and previously cached data. You can still scan your hardware, search the bundled catalog, and view checks and FPS results covered by local data. Uncached Steam lookups and charts, online refreshes, and Groq explanations require online mode.
 
-Add `-NoBrowser` to skip opening the browser automatically. The local database is stored at `%LOCALAPPDATA%\CanIRunIt\app.sqlite3`. Set `CANIRUNIT_DATA_DIR` before launching to use a different folder.
+Add `-NoBrowser` to either command to skip opening the browser automatically. The local database is stored at `%LOCALAPPDATA%\CanIRunIt\app.sqlite3`. Set `CANIRUNIT_DATA_DIR` before launching to use a different folder.
 
 ## Optional AI explanation
 
