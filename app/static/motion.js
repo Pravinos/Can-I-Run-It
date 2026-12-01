@@ -120,11 +120,13 @@ function spotlight(container, tile = false) {
   });
 }
 
-function toast(message, {error = false, action, run, duration = "dur-toast"} = {}) {
+function toast(message, {error = false, action, run, duration = "dur-toast", group} = {}) {
   const region = document.getElementById("toasts");
+  if (group) region.querySelector(`[data-toast-group="${CSS.escape(group)}"]`)?.remove();
   while (region.children.length >= 3) region.firstElementChild.remove();
   const item = document.createElement("div");
   item.className = "toast" + (error ? " toast-error" : "");
+  if (group) item.dataset.toastGroup = group;
   const announcement = document.createElement("span");
   if (error) announcement.setAttribute("role", "alert");
   announcement.textContent = message;

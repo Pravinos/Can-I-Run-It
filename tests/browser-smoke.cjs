@@ -27,11 +27,74 @@ const {chromium} = require('playwright');
     assert.equal(await search.getAttribute('aria-expanded'), 'false');
     await search.fill('Cyberpunk');
     await result.waitFor();
+    let releaseResult;
+    const resultPending = new Promise((resolve) => { releaseResult = resolve; });
+    const resultURL = '**/api/games/1091500/result';
+    await page.route(resultURL, async (route) => {
+      await resultPending;
+      await route.continue();
+    });
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await page.waitForURL('**/games/1091500');
+    const addToLibrary = page.getByRole('button', {name: 'Add to library'});
+    await addToLibrary.waitFor();
+    assert.equal(await addToLibrary.isEnabled(), true);
+    assert.equal(await page.getByRole('heading', {name: 'Cyberpunk 2077'}).count(), 0);
+    releaseResult();
     await page.getByRole('heading', {name: 'Cyberpunk 2077'}).waitFor();
+    await page.unroute(resultURL);
     await page.locator('.fps-table tbody tr').last().waitFor();
+    assert.notEqual(await addToLibrary.locator('.library-icon-add').evaluate((path) => getComputedStyle(path).display), 'none');
+    assert.equal(await addToLibrary.locator('svg').evaluate((icon) => getComputedStyle(icon).opacity), '1');
+    const headerLayout = await page.locator('.game-heading-toolbar').evaluate((toolbar) => {
+      const back = toolbar.querySelector('a').getBoundingClientRect();
+      const button = toolbar.querySelector('button').getBoundingClientRect();
+      return back.right <= button.left && Math.abs(back.top + back.bottom - button.top - button.bottom) < 2;
+    });
+    assert(headerLayout, 'The library button should align with All games on desktop');
+    const addWidth = await addToLibrary.evaluate((button) => button.offsetWidth);
+    await addToLibrary.evaluate((button) => {
+      const observer = new MutationObserver(() => {
+        button.dataset.testAnimated = String(button.getAnimations().some((animation) => animation instanceof Animation &&
+          animation.effect.getKeyframes().some((frame) => frame.scale === '1.025')));
+        observer.disconnect();
+      });
+      observer.observe(button, {attributeFilter: ['data-saved']});
+    });
+    await addToLibrary.click();
+    const savedAction = page.getByRole('button', {name: 'Remove from library'});
+    await savedAction.waitFor();
+    assert.equal(await savedAction.locator('svg').evaluate((icon) => getComputedStyle(icon).opacity), '1');
+    assert(await savedAction.locator('.library-icon-saved').isVisible());
+    assert.equal(await savedAction.locator('.library-icon-add').evaluate((path) => getComputedStyle(path).display), 'none');
+    assert.equal(await savedAction.evaluate((button) => button.offsetWidth), addWidth);
+    assert.equal(await savedAction.getAttribute('data-test-animated'), 'true');
+    const libraryToast = page.locator('#toasts [data-toast-group="library-action"]');
+    await libraryToast.getByText('Added to your library.', {exact: true}).waitFor();
+    let releaseLibrary;
+    const libraryPending = new Promise((resolve) => { releaseLibrary = resolve; });
+    const libraryURL = '**/api/library';
+    await page.route(libraryURL, async (route) => {
+      await libraryPending;
+      await route.continue();
+    });
+    await page.getByRole('link', {name: 'My Library'}).click();
+    const librarySkeleton = page.locator('#library-skeleton');
+    await librarySkeleton.waitFor();
+    const shimmer = await librarySkeleton.locator('.release-art').first()
+      .evaluate((element) => getComputedStyle(element, '::after').animationName);
+    assert.equal(shimmer, 'skeleton-shimmer');
+    releaseLibrary();
+    const savedCard = page.locator('#library-games .tile-card');
+    await savedCard.locator('.tile-verdict').waitFor();
+    await page.unroute(libraryURL);
+    assert.equal(await librarySkeleton.isVisible(), false);
+    assert.equal(await savedCard.count(), 1);
+    assert.equal(await savedCard.locator('strong').textContent(), 'Cyberpunk 2077');
+    await savedCard.click();
+    await page.waitForURL('**/games/1091500');
+    await page.getByRole('button', {name: 'Remove from library'}).waitFor();
 
     // Release the older request only after the newer result renders.
     let finishOld;
@@ -75,7 +138,37 @@ const {chromium} = require('playwright');
     assert.notEqual(await page.getByLabel('Evaluation GPU').inputValue(), '');
 
     await page.setViewportSize({width: 390, height: 844});
+    const currentVerdict = page.waitForResponse((response) => response.url().endsWith('/api/verdicts') && response.ok());
+    await page.getByRole('link', {name: 'My Library'}).click();
+    const {results} = await (await currentVerdict).json();
+    const {status} = results.find(({appId}) => appId === '1091500');
+    const badge = savedCard.locator('.tile-verdict');
+    await badge.waitFor();
+    const verdictLabels = {runs: 'RUNS', playable: 'PLAYABLE', below: 'BELOW MIN', unknown: 'NO DATA'};
+    assert((await badge.textContent()).startsWith(verdictLabels[status]));
+    const libraryWidth = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+    assert(libraryWidth[0] <= libraryWidth[1], 'Mobile library viewport overflow');
+    await page.getByRole('button', {name: 'Remove Cyberpunk 2077 from library'}).focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('heading', {name: 'No saved games yet'}).waitFor();
+    assert(await page.getByRole('link', {name: 'Browse games', exact: true}).evaluate((link) => link === document.activeElement));
     await page.goto(base + '/games/1091500');
+    await page.setViewportSize({width: 320, height: 680});
+    await addToLibrary.click();
+    const removeFromLibrary = page.getByRole('button', {name: 'Remove from library'});
+    await removeFromLibrary.waitFor();
+    const mobileHeader = await page.locator('.game-heading-toolbar').evaluate((toolbar) => {
+      const back = toolbar.querySelector('a').getBoundingClientRect();
+      const action = toolbar.querySelector('button').getBoundingClientRect();
+      return Math.abs(back.top - action.top) < 2 && action.right <= innerWidth;
+    });
+    assert(mobileHeader, 'The library button should fit beside All games at 320px');
+    await removeFromLibrary.click();
+    await addToLibrary.waitFor();
+    await libraryToast.getByText('Removed from your library.', {exact: true}).waitFor();
+    assert.equal(await libraryToast.count(), 1);
+    assert(await libraryToast.evaluate((toast) => innerWidth - toast.getBoundingClientRect().right <= 17));
+    await page.setViewportSize({width: 390, height: 844});
     await page.getByRole('heading', {name: 'Requirements', exact: true}).waitFor();
     const width = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
     assert(width[0] <= width[1], 'Mobile viewport overflow');
@@ -119,7 +212,7 @@ const {chromium} = require('playwright');
     await page.locator('#fps-4K-high .fps-number [aria-label="34"]').waitFor();
     assert.equal(await page.locator('#fps-results.error').count(), 0);
     assert.deepEqual(errors, []);
-    console.log('Browser workflow verified at 1280px and 390px. Detected ' + (adapters - 1) + ' GPUs.');
+    console.log('Browser workflow verified at 1280px, 390px, and 320px. Detected ' + (adapters - 1) + ' GPUs.');
   } finally {
     await browser.close();
   }

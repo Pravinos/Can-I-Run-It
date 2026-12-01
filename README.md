@@ -45,6 +45,7 @@ If PowerShell blocks the launcher script, start the server directly and open the
 | Where | What you can do and see |
 | --- | --- |
 | **Games** | Search the catalog by title or look up a Steam store link. Reopen games from **Recent searches**, or browse **Top new releases on Steam** and **Most played on Steam** when chart data is available. Recent searches are saved in your browser. |
+| **My Library** | Reopen games you saved with **Add to library** on the game page. See each game's compatibility verdict and 1080p FPS when available for your current hardware settings. Saved games are kept in the app's local database. |
 | **My PC** | See your processor, graphics adapters and dedicated video memory, installed RAM, Windows version, and the free space and type of each detected drive. Pick the GPU and install drive to evaluate, or enter CPU and GPU model overrides to try a potential upgrade. Use **Rescan** to read the current hardware again and **Reset overrides** to clear the typed model names. |
 | **Game page** | Compare your setup with the game's requirements component by component. Expand the source text to see the original requirements. Use **Change hardware** to edit the setup and return to the game. |
 | **Settings** | See which data sources are available and when saved data was updated. Use **Refresh data** online to update the game catalog, FPS benchmarks, and online hardware rankings. If a source fails to refresh, the app keeps its last usable data. Settings also shows the network mode and whether Groq is configured. |

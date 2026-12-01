@@ -25,6 +25,10 @@ from .providers import ProviderError, Providers, benchmark_payload, steam_id
 from .storage import Storage
 
 ROOT = Path(__file__).resolve().parent.parent
+STATIC_DIR = ROOT / "app/static"
+UI_ASSET_REVISION = hashlib.sha256(
+    (STATIC_DIR / "styles.css").read_bytes() + (STATIC_DIR / "app.js").read_bytes() + (STATIC_DIR / "motion.js").read_bytes()
+).hexdigest()[:12]
 ORIGIN = "http://127.0.0.1:8000"
 BUNDLED_VERSION = "PCGameBenchmarks 2026-11-01 · d3f7aef"
 VERDICTS = {"pass": "Meets requirements", "fail": "Below requirements", "unknown": "Unable to verify"}
@@ -212,7 +216,7 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
 
     app = FastAPI(title="Can I Run It?", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
-    app.mount("/static", StaticFiles(directory=ROOT / "app/static"), name="static")
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     templates = Jinja2Templates(directory=ROOT / "app/templates")
 
     @app.middleware("http")
@@ -234,6 +238,7 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         return response
 
     @app.get("/")
+    @app.get("/library")
     @app.get("/my-pc")
     @app.get("/settings")
     @app.get("/games/{key}")
@@ -241,7 +246,8 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         if key:
             validate_game_key(key)
         return templates.TemplateResponse(request, "index.html", {"game_key": key or "",
-                                          "page": request.url.path, "offline": offline,
+                                          "page": request.url.path, "offline": offline, "ui_revision": UI_ASSET_REVISION,
+                                          "library_saved": bool(key and storage.library_contains(key)),
                                           "groq_enabled": bool(api_key) and not offline})
 
     @app.get("/api/health")
@@ -320,6 +326,28 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
             return await request.app.state.providers.game(key)
         except ProviderError as error:
             raise HTTPException(404, str(error)) from error
+
+    @app.get("/api/library")
+    def library_games():
+        return {"games": storage.library_games()}
+
+    @app.get("/api/library/{key}")
+    def library_membership(key: str):
+        validate_game_key(key)
+        return {"saved": storage.library_contains(key)}
+
+    @app.put("/api/library/{key}")
+    async def save_library_game(request: Request, key: str):
+        validate_game_key(key)
+        if not storage.library_contains(key):
+            storage.save_library_game(await game_data(request, key))
+        return {"saved": True}
+
+    @app.delete("/api/library/{key}")
+    def remove_library_game(key: str):
+        validate_game_key(key)
+        storage.remove_library_game(key)
+        return {"saved": False}
 
     async def game_and_profile(request, key):
         game, saved = await asyncio.gather(game_data(request, key), inventory())

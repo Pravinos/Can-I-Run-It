@@ -33,6 +33,10 @@ class Storage:
                 CREATE TABLE IF NOT EXISTS games (
                     id TEXT PRIMARY KEY, name TEXT NOT NULL, year INTEGER, value TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS library (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, year INTEGER,
+                    header_art TEXT, saved_at REAL NOT NULL
+                );
             """)
 
     def get(self, namespace, key):
@@ -99,3 +103,25 @@ class Storage:
         with self.connect() as db:
             row = db.execute("SELECT value FROM games WHERE id=?", (key,)).fetchone()
         return json.loads(row[0]) if row else None
+
+    def library_games(self):
+        with self.connect() as db:
+            db.row_factory = sqlite3.Row
+            return [dict(row) for row in db.execute("""
+                SELECT id, name, year, header_art, saved_at FROM library ORDER BY saved_at DESC, id
+            """)]
+
+    def library_contains(self, key):
+        with self.connect() as db:
+            return db.execute("SELECT 1 FROM library WHERE id=?", (key,)).fetchone() is not None
+
+    def save_library_game(self, game):
+        with self.connect() as db:
+            db.execute("""
+                INSERT INTO library (id, name, year, header_art, saved_at) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO NOTHING
+            """, (game["id"], game["name"], game.get("year"), game.get("header_art"), time.time()))
+
+    def remove_library_game(self, key):
+        with self.connect() as db:
+            db.execute("DELETE FROM library WHERE id=?", (key,))

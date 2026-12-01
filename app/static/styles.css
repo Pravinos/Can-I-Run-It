@@ -197,6 +197,15 @@ a.game-card:is(:hover, :focus-visible) { color: var(--text); background: var(--r
 .page-heading { align-items: flex-end; }
 .page-heading > div { min-width: 0; overflow-wrap: anywhere; }
 .page-heading p { color: var(--muted); margin-top: 10px; }
+#library-empty { display: grid; justify-items: center; gap: 10px; margin-top: 20px; padding: clamp(32px, 6vw, 72px) 20px;
+  text-align: center; background: radial-gradient(ellipse at top, var(--raised), var(--panel) 70%); }
+.library-empty-icon { display: grid; place-items: center; width: 52px; aspect-ratio: 1; margin-bottom: 6px; border-radius: 14px;
+  color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--panel)); }
+.library-empty-icon .icon { width: 24px; height: 24px; }
+#library-empty p { color: var(--muted); max-width: 39ch; }
+#library-empty p strong { color: var(--text); }
+#library-empty .button { margin-top: 10px; }
+#library-status:not(:empty) { margin-top: 12px; }
 .section-heading { padding: 20px 24px; }
 .section-heading.bare { padding: 0; margin-bottom: 16px; }
 .section-heading p, .section-card > p { color: var(--muted); font-size: 14px; margin-top: 5px; }
@@ -270,9 +279,23 @@ a.game-card:is(:hover, :focus-visible) { color: var(--text); background: var(--r
 .section-card .settings-specs { margin-top: 14px; }
 .section-card .settings-specs > div { padding-inline: 0; }
 .game-heading { display: grid; gap: 14px; position: relative; isolation: isolate; }
-.game-heading .page-heading > div { position: relative; }
+.game-heading-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.game-heading-toolbar .back { min-height: 44px; }
+.game-heading-details { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+#game-library-action { --library-accent: var(--accent-hover);
+  min-height: 44px; inline-size: 13rem; max-inline-size: 100%; padding: 5px 10px; border-radius: 999px;
+  color: var(--text); background: color-mix(in srgb, var(--panel) 79%, transparent);
+  border-color: color-mix(in srgb, var(--library-accent) 46%, transparent);
+  box-shadow: inset 0 1px 0 #ffffff17, 0 4px 16px #0b0e143d; backdrop-filter: blur(12px); }
+#game-library-action[data-saved="true"] { --library-accent: var(--green); }
+#game-library-action:not([aria-disabled="true"]):hover { background: color-mix(in srgb, var(--selected) 88%, transparent);
+  border-color: var(--library-accent); }
+#game-library-action .icon { width: 30px; height: 30px; padding: 5px; border-radius: 50%; stroke-width: 1.65;
+  color: var(--library-accent); background: color-mix(in srgb, var(--library-accent) 16%, transparent); transform: none; }
+#game-library-action[data-saved="false"] .library-icon-saved,
+#game-library-action[data-saved="true"] .library-icon-add { display: none; }
 .back { width: fit-content; text-decoration: none; font-size: 14px; font-weight: 600; }
-.game-source { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; font-size: 12px; color: var(--muted); }
+.game-source { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
 .source-link { display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px; border: 1px solid var(--border); background: var(--raised); border-radius: 8px; font: 700 13px "Space Grotesk", sans-serif; color: var(--text); text-decoration: none; }
 .source-link .icon { width: 13px; height: 13px; }
 #game-content { display: grid; gap: 24px; }
@@ -462,9 +485,12 @@ details a { font-size: 13px; }
   .top-inner { justify-content: center; }
   .brand { width: 100%; }
   .top-inner nav { margin-right: auto; }
+  nav a { padding-inline: 8px; white-space: nowrap; }
   .hero h1 { font-size: 38px; }
   .search-field { padding-inline: 10px; gap: 8px; }
   .search-field kbd { display: none; }
+  #game-library-action { inline-size: 11.75rem; padding-inline: 8px; gap: 6px; }
+  #game-library-action .icon { width: 24px; height: 24px; padding: 3px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   button[data-working] .icon { animation: working-spin var(--dur-number) linear infinite; }
@@ -547,7 +573,10 @@ summary, .text-link, .back, .source-link, .compare-presets, #result-shortfalls a
 .primary .busy-label { color: var(--bg); }
 .busy-label::before { content: ""; width: 13px; height: 13px; border: 2px solid currentColor; border-right-color: transparent;
   border-radius: 50%; animation: working-spin var(--dur-number) linear infinite; }
-@media (max-width: 640px) { .toasts { inset: auto 16px 16px; justify-content: center; } }
+@media (max-width: 640px) {
+  .toasts { inset: auto 16px 16px; justify-content: center; }
+  .toasts:has(> [data-toast-group="library-action"]) { justify-content: end; }
+}
 
 .game { position: relative; isolation: isolate; }
 #game-backdrop { position: absolute; z-index: -1; inset: 0 auto auto 50%; width: 100vw;
@@ -634,6 +663,10 @@ summary, .text-link, .back, .source-link, .compare-presets, #result-shortfalls a
 .tile-poster { display: block; position: relative; border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
   overflow: clip; aspect-ratio: 460 / 215; background: var(--selected); }
 .tile-poster img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.library-poster-fallback { position: absolute; inset: 0; display: grid; place-items: center;
+  background: radial-gradient(ellipse at center, var(--raised), var(--selected)); }
+.tile-poster:has(img) .library-poster-fallback { display: none; }
+#library-games .library-poster-fallback .icon { width: 36px; height: 36px; color: var(--muted); opacity: .48; transform: none; }
 .tile-verdict-slot { position: absolute; inset: auto auto 9px 9px; }
 .tile-verdict, .tile-verdict-placeholder { display: inline-flex; height: 28px; align-items: center; padding: 0 9px;
   border-radius: 99px; font: 700 11px var(--mono); }
@@ -642,8 +675,10 @@ summary, .text-link, .back, .source-link, .compare-presets, #result-shortfalls a
 .tile-glare { position: absolute; inset: 0; pointer-events: none; opacity: 0; }
 .tile-card:focus-visible { transform: translateY(-3px); }
 .game-card-grid > li { position: relative; min-width: 0; }
-.remove-recent { position: absolute; z-index: 1; inset: 5px 5px auto auto; min-width: 44px; min-height: 44px; padding: 0;
+:is(.remove-recent, .remove-library) { position: absolute; z-index: 1; inset: 5px 5px auto auto; min-width: 44px; min-height: 44px; padding: 0;
   background: var(--bg); color: var(--text); font-size: 20px; transition: opacity var(--dur-hover); }
+#game-library-action[aria-disabled="true"] { cursor: wait; }
+.remove-library[aria-disabled="true"] { opacity: .6; cursor: wait; }
 .freshness { display: inline-flex; align-items: center; gap: 7px; min-height: 24px; font: 11px var(--mono); color: var(--muted); }
 .status-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
 .fresh .status-dot, .recent-scan .status-dot { background: var(--green); }
@@ -697,8 +732,8 @@ summary, .text-link, .back, .source-link, .compare-presets, #result-shortfalls a
 .form-grid input:focus, .form-grid select:focus { border-color: var(--accent); box-shadow: 0 0 0 4px #8b9dff29; }
 #hardware-form button[type="submit"] { display: inline-grid; }
 #hardware-form button[type="submit"] > span { grid-area: 1 / 1; }
-.save-done, [data-saved] > :first-child { opacity: 0; }
-[data-saved] .save-done { opacity: 1; }
+.save-done, #hardware-form button[type="submit"][data-saved] > :first-child { opacity: 0; }
+#hardware-form button[type="submit"][data-saved] .save-done { opacity: 1; }
 .source-info { position: relative; display: grid; gap: 3px; }
 .source-title { display: flex; align-items: center; gap: 8px; }
 .source-title a { display: inline-flex; min-height: 44px; align-items: center; }
@@ -854,7 +889,7 @@ details[open] > summary::before { transform: rotate(45deg); }
   padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel);
 }
 @media (max-width: 640px) {
-  #monthly-releases-skeleton > :nth-child(n + 2), #popular-games-skeleton > :nth-child(n + 2) { display: none; }
+  :is(#monthly-releases-skeleton, #popular-games-skeleton, #library-skeleton) > :nth-child(n + 2) { display: none; }
   #sources > div, #sources-skeleton > div { min-height: 132px; }
 }
 @media (prefers-reduced-motion: reduce) {

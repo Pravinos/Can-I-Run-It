@@ -51,6 +51,7 @@ const option = (name, value) => {
 };
 const gameUrl = (key) => "/games/" + encodeURIComponent(key);
 const gameApi = (key, action) => "/api/games/" + encodeURIComponent(key) + "/" + action;
+const libraryApi = (key) => "/api/library/" + encodeURIComponent(key);
 const recentGamesKey = "canirunit.recentGames";
 const recentGamesLimit = 6;
 const recentGamesPreview = 3;
@@ -180,6 +181,11 @@ function renderGameCards(list, games, description, artwork, remove) {
     if (artwork) {
       const poster = text("span", "", "tile-poster");
       if (image) poster.append(image);
+      if (artwork === "library-art") {
+        const fallback = text("span", "", "library-poster-fallback");
+        fallback.append(icon("bookmark"));
+        poster.append(fallback);
+      }
       poster.append(text("span", "", "tile-glare"));
       const slot = text("span", "", "tile-verdict-slot");
       slot.append(skeleton("tile-verdict-placeholder"));
@@ -199,10 +205,10 @@ function renderGameCards(list, games, description, artwork, remove) {
     card.append(body);
     item.append(card);
     if (remove) {
-      const button = text("button", "×", "remove-recent");
+      const button = text("button", "×", remove.style);
       button.type = "button";
-      button.setAttribute("aria-label", "Remove " + game.name + " from recent searches");
-      button.addEventListener("click", () => remove(game, item));
+      button.setAttribute("aria-label", "Remove " + game.name + " from " + remove.collection);
+      button.addEventListener("click", () => remove.run(game, item, button));
       item.append(button);
     }
     return item;
@@ -257,8 +263,9 @@ function setupRecentGames() {
   }
 
   function render() {
-    renderGameCards(list, games.slice(0, recentGamesPreview), ({year}) => year, "recent-art", remove);
-    renderGameCards(moreList, games.slice(recentGamesPreview), ({year}) => year, "recent-art", remove);
+    const action = {run: remove, style: "remove-recent", collection: "recent searches"};
+    renderGameCards(list, games.slice(0, recentGamesPreview), ({year}) => year, "recent-art", action);
+    renderGameCards(moreList, games.slice(recentGamesPreview), ({year}) => year, "recent-art", action);
     section.hidden = games.length === 0;
     updateVisibility();
   }
@@ -278,6 +285,103 @@ function setupRecentGames() {
     if (event.key === recentGamesKey || event.key === null) refresh();
   });
   refresh();
+}
+
+function libraryPage() {
+  const list = byId("library-games");
+  const status = byId("library-status");
+  const empty = byId("library-empty");
+  const skeletonGrid = byId("library-skeleton");
+  const retry = byId("library-retry");
+  const removals = new Set();
+
+  async function remove(game, item, button) {
+    if (button.hasAttribute("aria-disabled")) return;
+    button.setAttribute("aria-disabled", "true");
+    report(status, "");
+    const request = call(libraryApi(game.id), {method: "DELETE"});
+    removals.add(request);
+    try {
+      await request;
+      const focused = item.contains(document.activeElement);
+      const neighbor = item.nextElementSibling || item.previousElementSibling;
+      item.remove();
+      empty.hidden = list.childElementCount > 0;
+      list.hidden = !empty.hidden;
+      if (focused) (neighbor?.querySelector("a") || empty.querySelector("a")).focus();
+      report(status, game.name + " removed from your library.");
+    } catch (error) {
+      toast("Could not remove " + game.name + ". " + error.message, {error: true});
+    } finally {
+      removals.delete(request);
+      button.removeAttribute("aria-disabled");
+    }
+  }
+
+  async function load() {
+    const retryFocused = document.activeElement === retry;
+    retry.hidden = true;
+    list.hidden = true;
+    list.inert = true;
+    empty.hidden = true;
+    skeletonGrid.hidden = false;
+    status.classList.add("visually-hidden");
+    report(status, "Loading your library…");
+    await Promise.allSettled(removals);
+    try {
+      const {games} = await call("/api/library");
+      list.replaceChildren();
+      renderGameCards(list, games, ({year}) => year, "library-art",
+        {run: remove, style: "remove-library", collection: "library"});
+      empty.hidden = games.length > 0;
+      report(status, "");
+    } catch (error) {
+      list.hidden = true;
+      report(status, "Could not load your library. " + error.message, true);
+      status.classList.remove("visually-hidden");
+      retry.hidden = false;
+    } finally {
+      skeletonGrid.hidden = true;
+      list.inert = false;
+      if (retryFocused && document.activeElement === document.body) {
+        (retry.hidden ? (list.querySelector("a") || empty.querySelector("a")) : retry).focus();
+      }
+    }
+  }
+
+  retry.addEventListener("click", load);
+  window.addEventListener("pageshow", ({persisted}) => { if (persisted) load(); });
+  load();
+}
+
+function setupGameLibrary(key) {
+  const button = byId("game-library-action");
+  const label = button.querySelector("span");
+  let completionMotion;
+
+  async function update(method) {
+    if (button.hasAttribute("aria-disabled")) return;
+    button.setAttribute("aria-disabled", "true");
+    try {
+      const {saved} = await call(libraryApi(key), {method});
+      button.dataset.saved = String(saved);
+      label.textContent = saved ? "Remove from library" : "Add to library";
+      if (method !== "GET") {
+        completionMotion?.cancel();
+        completionMotion = motion(button, [{scale: ".97"}, {scale: "1.025", offset: .55}, {scale: "1"}], "dur-nav");
+        toast(saved ? "Added to your library." : "Removed from your library.", {group: "library-action"});
+      }
+    } catch (error) {
+      const action = {GET: "check library status", PUT: "add to your library", DELETE: "remove from your library"}[method];
+      toast("Could not " + action + ". " + error.message, {error: true});
+    } finally {
+      button.removeAttribute("aria-disabled");
+    }
+  }
+
+  button.addEventListener("click", () => update(button.dataset.saved === "true" ? "DELETE" : "PUT"));
+  button.disabled = false;
+  window.addEventListener("pageshow", ({persisted}) => { if (persisted) update("GET"); });
 }
 
 async function loadPopularGames() {
@@ -1251,6 +1355,7 @@ function renderExplanation(output, result) {
 }
 
 async function gamePage(key) {
+  setupGameLibrary(key);
   const source = byId("game-source");
   let sequence = 0;
   let fpsRequest;
@@ -1486,6 +1591,7 @@ async function settingsPage() {
 
 const page = document.body.dataset.page;
 if (page === "/") home();
+else if (page === "/library") libraryPage();
 else if (page === "/my-pc") myPc();
 else if (page === "/settings") settingsPage();
 else gamePage(document.body.dataset.game);

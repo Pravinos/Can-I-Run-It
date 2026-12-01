@@ -89,6 +89,49 @@ def test_tile_verdict_matches_game_and_tracks_hardware(tmp_path):
         assert changed["results"][0]["fps"] != tile["fps"]
 
 
+def test_library_persists_offline_and_survives_catalog_changes(tmp_path):
+    library = "/api/library"
+    steam_path = f"{library}/{CYBERPUNK}"
+    with client(tmp_path, offline=True) as web:
+        page = web.get("/library").text
+        assert '<a href="/library" aria-current="page">My Library</a>' in page
+        assert 'id="library-skeleton" aria-hidden="true"' in page
+        game_page = f"/games/{CYBERPUNK}"
+        assert ">Add to library</span>" in web.get(game_page).text
+        assert web.get(library).json() == {"games": []}
+        assert web.get(steam_path).json() == {"saved": False}
+        assert web.put(steam_path, headers={"origin": "null"}).status_code == 403
+        assert web.put(f"{library}/4294967296").status_code == 404
+        assert web.put(f"{library}/4294967295").status_code == 404
+        assert web.put(steam_path).json() == {"saved": True}
+        assert ">Remove from library</span>" in web.get(game_page).text
+        steam = web.get(library).json()["games"][0]
+        assert steam["name"] == "Cyberpunk 2077" and steam["year"] == 2020
+        match = web.get("/api/games", params={"q": "League of Legends"}).json()[0]
+        assert match["id"].startswith("local-")
+        local_path = f"{library}/{match['id']}"
+        assert web.put(local_path).json() == {"saved": True}
+        assert web.put(steam_path).json() == {"saved": True}
+        saved = web.get(library).json()["games"]
+        assert [game["id"] for game in saved] == [match["id"], CYBERPUNK]
+        assert saved[1] == steam
+
+    with client(tmp_path, offline=True) as web:
+        assert web.get(library).json()["games"] == saved
+        storage = Storage(tmp_path / "app.sqlite3")
+        with storage.connect() as db:
+            db.execute("DELETE FROM games WHERE id=?", (match["id"],))
+        assert web.get(local_path).json() == {"saved": True}
+        assert web.put(local_path).json() == {"saved": True}
+        assert web.get(library).json()["games"] == saved
+        verdict = web.post("/api/verdicts", json={"appIds": [match["id"]]}).json()["results"][0]
+        assert verdict["status"] == "unknown" and verdict["fps"] is None
+        assert web.delete(local_path).json() == {"saved": False}
+        assert web.delete(local_path).json() == {"saved": False}
+        assert web.delete(steam_path).json() == {"saved": False}
+        assert web.get(library).json() == {"games": []}
+
+
 def test_game_explanation_with_and_without_project_key(tmp_path, monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("CANIRUNIT_OFFLINE", raising=False)

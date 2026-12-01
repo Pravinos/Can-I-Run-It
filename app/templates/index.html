@@ -1,6 +1,6 @@
 {% macro icon(name) %}<svg class="icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg#{{ name }}"></use></svg>{% endmacro %}
 {% macro skeleton(width='', kind='') %}<span class="skeleton{% if width %} skeleton-{{ width }}{% endif %}{% if kind %} {{ kind }}{% endif %}"></span>{% endmacro %}
-{% macro chart_skeleton(id, artwork=false) %}
+{% macro game_grid_skeleton(id, artwork=false) %}
   <ul class="game-card-grid" id="{{ id }}" aria-hidden="true">
     {% for width in ['wide', 'long', 'medium'] %}
       <li class="panel game-card{% if artwork %} release-card{% endif %}">
@@ -29,13 +29,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>{{ 'My PC · ' if page == '/my-pc' else 'Settings · ' if page == '/settings' else '' }}Can I Run It?</title>
+  <title>{{ 'My Library · ' if page == '/library' else 'My PC · ' if page == '/my-pc' else 'Settings · ' if page == '/settings' else '' }}Can I Run It?</title>
   <link rel="preload" href="/static/fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/fonts/space-mono.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/styles.css?v={{ ui_revision }}">
   <script src="/static/navigation.js"></script>
-  <script src="/static/motion.js" defer{% if page == '/' %} blocking="render"{% endif %}></script>
-  <script src="/static/app.js" defer{% if page == '/' %} blocking="render"{% endif %}></script>
+  <script src="/static/motion.js?v={{ ui_revision }}" defer{% if page == '/' %} blocking="render"{% endif %}></script>
+  <script src="/static/app.js?v={{ ui_revision }}" defer{% if page == '/' %} blocking="render"{% endif %}></script>
 </head>
 <body data-game="{{ game_key }}" data-page="{{ page }}"{% if offline %} data-offline{% endif %}>
   <a class="skip" href="#main">Skip to content</a>
@@ -45,6 +45,7 @@
       <nav aria-label="Main navigation">
         <span class="nav-pill" aria-hidden="true"></span>
         <a href="/" {% if page == '/' %}aria-current="page"{% elif game_key %}aria-current="location"{% endif %}>Games</a>
+        <a href="/library" {% if page == '/library' %}aria-current="page"{% endif %}>My Library</a>
         <a href="/my-pc" {% if page == '/my-pc' %}aria-current="page"{% endif %}>My PC</a>
         <a href="/settings" {% if page == '/settings' %}aria-current="page"{% endif %}>Settings</a>
       </nav>
@@ -107,14 +108,28 @@
       <section class="home-chart" aria-labelledby="monthly-releases-heading">
         <h2 id="monthly-releases-heading">Top new releases on Steam</h2>
         <p class="game-list-status visually-hidden" id="monthly-releases-status" role="status">Loading Steam’s monthly chart…</p>
-        {{ chart_skeleton('monthly-releases-skeleton', true) }}
+        {{ game_grid_skeleton('monthly-releases-skeleton', true) }}
         <div id="monthly-releases" class="release-groups" hidden></div>
       </section>
       <section class="home-chart popular-chart" aria-labelledby="popular-games-heading">
         <h2 id="popular-games-heading">Most played on Steam</h2>
         <p class="game-list-status visually-hidden" id="popular-games-status" role="status">Loading Steam recommendations…</p>
-        {{ chart_skeleton('popular-games-skeleton') }}
+        {{ game_grid_skeleton('popular-games-skeleton') }}
         <ol class="game-card-grid" id="popular-games" hidden></ol>
+      </section>
+    {% elif page == '/library' %}
+      <section aria-labelledby="library-heading">
+        <div class="page-heading"><div><h1 id="library-heading">My Library</h1><p>Compatibility and expected FPS at 1080p for your saved games.</p></div></div>
+        <p id="library-status" class="status-message visually-hidden" role="status">Loading your library…</p>
+        {{ game_grid_skeleton('library-skeleton', true) }}
+        <button id="library-retry" class="secondary" type="button" hidden>Try again</button>
+        <div id="library-empty" class="panel" hidden>
+          <span class="library-empty-icon">{{ icon('bookmark') }}</span>
+          <h2>No saved games yet</h2>
+          <p>Open a game and select <strong>Add to library</strong> to quickly find its compatibility and FPS results again.</p>
+          <a href="/" class="button primary">Browse games {{ icon('right') }}</a>
+        </div>
+        <ul class="game-card-grid" id="library-games" hidden></ul>
       </section>
     {% elif page == '/my-pc' %}
       <section class="panel pc-overview" aria-labelledby="pc-heading">
@@ -206,12 +221,20 @@
     {% else %}
       <div id="game-backdrop" aria-hidden="true"></div>
       <div class="game-heading" id="game-heading">
-        <a href="/" class="back">{{ icon('left') }} All games</a>
-        <div class="page-heading">
-          <div>
-            <h1 id="game-title"><span class="visually-hidden">Loading game…</span><span aria-hidden="true">{{ skeleton(kind='skeleton-title') }}</span></h1>
-            <div id="game-source" class="game-source" role="status"><span aria-hidden="true">{{ skeleton('wide-label') }}</span></div>
-          </div>
+        <div class="game-heading-toolbar">
+          <a href="/" class="back">{{ icon('left') }} All games</a>
+          <button id="game-library-action" type="button" data-saved="{{ 'true' if library_saved else 'false' }}" disabled>
+            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+              <path d="M5 3.5h10v13l-5-3-5 3z"/>
+              <path class="library-icon-add" d="M10 6.5v5M7.5 9h5"/>
+              <path class="library-icon-saved" d="m7.5 9 1.5 1.5 3.5-3.5"/>
+            </svg>
+            <span>{{ 'Remove from library' if library_saved else 'Add to library' }}</span>
+          </button>
+        </div>
+        <div class="game-heading-details">
+          <h1 id="game-title"><span class="visually-hidden">Loading game…</span><span aria-hidden="true">{{ skeleton(kind='skeleton-title') }}</span></h1>
+          <div id="game-source" class="game-source" role="status"><span aria-hidden="true">{{ skeleton('wide-label') }}</span></div>
         </div>
       </div>
       <div id="game-skeleton" aria-hidden="true">
@@ -336,7 +359,7 @@
       </div>
     {% endif %}
   </main>
-  {% if not game_key %}
+  {% if not game_key and page != '/library' %}
     <footer class="footer container">
       {% if page == '/' %}<span id="catalog-summary" class="freshness"><span class="status-dot"></span><span>Catalog · PCGameBenchmarks</span></span><a href="/settings">Manage data</a>
       {% elif page == '/my-pc' %}Hardware is scanned on the machine running this app.
