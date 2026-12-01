@@ -458,6 +458,7 @@ function setupGameSearch() {
   const preview = byId("search-skeleton");
   const empty = byId("search-empty");
   const placeholder = byId("search-suggestion");
+  const defaultSuggestion = input.placeholder;
   let pending;
   let typing;
   let request;
@@ -555,12 +556,12 @@ function setupGameSearch() {
   function updateTyping(delay = "delay-typing") {
     clearTimeout(typing);
     const paused = document.hidden || reducedMotion.matches || input.value || document.activeElement === input;
-    field.classList.toggle("suggesting", !paused && Boolean(placeholder.textContent));
+    field.classList.toggle("suggesting", !reducedMotion.matches && !input.value);
     if (!paused) typing = setTimeout(type, motionTime(delay));
   }
   function type() {
     if (!suggestion) {
-      const names = [...new Set([...recentGames().map(({name}) => name),
+      const names = [...new Set([defaultSuggestion, ...recentGames().map(({name}) => name),
         ...[...document.querySelectorAll("#monthly-releases .game-card strong")].slice(0, 6).map((node) => node.textContent),
         "Paste a Steam link…"])];
       suggestion = names[suggestionIndex++ % names.length];

@@ -2,7 +2,7 @@
 
 Check whether your Windows PC meets a game's minimum and recommended requirements, and see what frame rates to expect at different graphics settings when performance data is available. The app runs on your PC and opens in your browser. You can check your current setup or try a different CPU or GPU model before upgrading.
 
-![Games screen with title and Steam link search, detected PC specs, and recent searches for Cyberpunk 2077, Hades, and Portal 2](docs/screenshots/games.png)
+![Games screen with animated search hints, a PC summary, and recent game cards with compatibility and FPS badges](docs/screenshots/games.png)
 
 ## Get started on Windows
 
@@ -32,6 +32,7 @@ If PowerShell blocks the launcher script, start the server directly and open the
 2. Open **Games** and search for a title such as **Portal 2**. If your game is missing from the catalog search, paste its Steam store link and click **Search**.
 3. Open the game and read the **Minimum** and **Recommended** verdicts. The **Requirements** table shows which parts meet each tier and which need a closer look.
 4. Under **Expected FPS**, select **1080p**, **1440p**, or **4K** and compare the graphics presets.
+5. Select **Add to library** to keep the game in **My Library** for later.
 
 <details>
 <summary>See the My PC screen</summary>
@@ -51,6 +52,36 @@ If PowerShell blocks the launcher script, start the server directly and open the
 | **Settings** | See which data sources are available and when saved data was updated. Use **Refresh data** online to update the game catalog, FPS benchmarks, and online hardware rankings. If a source fails to refresh, the app keeps its last usable data. Settings also shows the network mode and whether Groq is configured. |
 
 The app scans the Windows PC running the server. Automatic GPU selection starts with the adapter that has the most dedicated video memory. You can choose a different adapter in **My PC**, which is useful if your system has both integrated and dedicated graphics.
+
+## My Library
+
+Save a game from its results page using **Add to library**. The bookmark button changes to **Remove from library**, with a brief animation and confirmation message. Open **My Library** from the navigation to see your saved games together.
+
+![My Library showing Clair Obscur: Expedition 33, Hades II, and PUBG with Steam artwork, compatibility and estimated FPS badges, and remove buttons](docs/screenshots/my-library.png)
+
+- Open any card to revisit its full requirements and FPS results using your current hardware settings.
+- Cards show **RUNS**, **PLAYABLE**, or **BELOW MIN**; available FPS values are for 1080p, with **≈** identifying estimates. **PARTIAL DATA**, **UNVERIFIED**, and **UNAVAILABLE** distinguish incomplete requirements from unresolved checks and missing data.
+- Remove a game with its card's **×** button or **Remove from library** on the game page. An empty library offers **Browse games** to get started again.
+- Saved games persist in the local database across browser sessions. **Recent searches** is a separate, browser-local history with its own remove controls.
+
+Artwork falls back to a bookmark when a poster cannot load. Loading placeholders, keyboard focus handling, and a retry action keep the library usable while data loads or a request fails.
+
+## Search and interface
+
+Press **/** to focus search, type a title, then use **↑ / ↓** and **Enter** to open a suggestion. **Escape** closes the suggestions. Pasting a Steam store link displays a detected-link badge and changes the action to **Check this game**.
+
+![Search suggestions for Cyberpunk with game artwork and keyboard-accessible results](docs/screenshots/search.png)
+
+The empty search field cycles through the default hint, game names, and a Steam-link hint with the same gradual typing and erasing animation. Animation pauses while the field is focused or contains text, and the default hint no longer flashes between game names.
+
+The dark interface includes artwork-backed game pages, hover lighting on game cards, animated navigation and page transitions, loading skeletons, and gradual verdict, number, and FPS-bar reveals. Layouts adapt to smaller screens, and animations respect the system's reduced-motion preference.
+
+<details>
+<summary>See data sources and service status in Settings</summary>
+
+![Settings showing data-source status, refresh controls, network mode, and Groq availability](docs/screenshots/settings.png)
+
+</details>
 
 ## How to read your results
 
@@ -81,6 +112,8 @@ Add `-NoBrowser` to either command to skip opening the browser automatically. Th
 With a Groq API key, select **Explain results** on a game page for a compatibility summary, an AI-estimated FPS grid, and a suggested starting preset when available. The grid covers Low, Medium, High, and Ultra at 1080p, 1440p, and 4K. Groq estimates average FPS using the game, your selected hardware, and compatibility details. The app's FPS data and publisher frame-rate targets are excluded from the request. Estimates assume native resolution with ray tracing, upscaling, and frame generation off. The API key stays on the server.
 
 ![AI explanation with a compatibility summary, a suggested 1080p Low starting preset, and estimated FPS ranges by resolution and preset](docs/screenshots/ai-explanation.png)
+
+The AI screenshot is a retained example from an earlier capture; the other screenshots show the updated app. Results depend on the selected hardware and available data.
 
 Create a `.env` file next to `launch.ps1` using [.env.example](.env.example) as a template. Replace the placeholder with your key:
 
