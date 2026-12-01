@@ -78,7 +78,7 @@ def test_tile_verdict_matches_game_and_tracks_hardware(tmp_path):
         tile, missing = batch["results"]
         headline = game["headlineFps"]
         assert tile == {"appId": CYBERPUNK, "status": game["status"], "fps": headline.get("range") or headline["fps"],
-                        "fpsSource": headline["status"], "preset": headline["preset"].lower(), "resolution": "1080p"}
+                        "unknownReason": game["unknownReason"], "fpsSource": headline["status"], "preset": headline["preset"].lower(), "resolution": "1080p"}
         assert missing["status"] == "unknown" and missing["fps"] is None
         assert web.post("/api/verdicts", json={"appIds": [CYBERPUNK] * 21}).status_code == 422
         assert web.put("/api/pc", json={"gpu_id": "igpu", "drive_id": "D:"}).status_code == 200
@@ -313,7 +313,7 @@ def test_generic_requirements_fail_or_remain_unknown_based_on_available_specs():
 
     ambiguous = parse("CPU: Dual Core 2.4 GHz with AVX2<br>Graphics: 2 GB VRAM or DirectX 10 support")
     assert [row["status"] for row in evaluate(ambiguous, selected_profile(inventory, {}), {})["rows"]] == [
-        "unknown", "unknown",
+        "unknown", "unknown", "unknown",
     ]
 
 
@@ -616,6 +616,7 @@ def test_groq_schema_and_suggestion_validation(tmp_path, monkeypatch):
         assert web.post(path).status_code == 503
         failed = False
         explanation = {key: value for key, value in content.items() if key != "suggestions"}
+        explanation["recommendation"] = {**explanation["recommendation"], "reason": "Estimated 60-80 FPS at native resolution. Targets at least 60 FPS."}
         explanation.update(stale=False, tiers=None, accepted=[])
         assert web.post(path).json() == explanation
         context = contexts[-1]
@@ -677,3 +678,119 @@ def test_scaled_fps_preserves_model_and_engine_caps():
     assert csv_fps(row, GPU, "1080p", "Low")["cap"]
     assert csv_fps(row, GPU, "1440p", "High")["range"] == [43, 60]
     assert csv_fps({"fps_1080p_high_rtx_4060": "60"}, GPU, "1440p", "High")["fps"] == 43
+
+
+@pytest.mark.parametrize(("requirement", "expected"), [
+    ("Requires at least 64 GB RAM.", "fail"),
+    ("Requires at least 12 GB RAM.", "pass"),
+    ("Requires 120 GB available space.", "fail"),
+    ("Requires an unsupported hardware feature.", "unknown"),
+])
+def test_unlabelled_mandatory_requirements(requirement, expected):
+    tier = parse("Processor: AMD Ryzen 5 1600<br>" + requirement)
+    result = evaluate(tier, PROFILE, {})
+    assert result["status"] == expected
+    assert len(result["rows"]) == 2
+
+
+@pytest.mark.parametrize(("feature", "state", "expected"), [
+    ("AVX2", None, "unknown"), ("AVX2", False, "fail"), ("AVX2", True, "pass"),
+    ("AVX", None, "unknown"), ("SSE 4.2", False, "fail"),
+])
+def test_cpu_instruction_requirements_independent_of_model(feature, state, expected):
+    key = {"AVX2": "avx2", "AVX": "avx", "SSE 4.2": "sse42"}[feature]
+    tier = parse(f"Processor: AMD Ryzen 5 1600 ({feature} required)")
+    assert evaluate(tier, {**PROFILE, key: state}, {})["status"] == expected
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("100 GB available space (SSD recommended)", "pass"),
+    ("100 GB available space (recommended SSD)", "pass"),
+    ("100 GB available space (SSD optional)", "pass"),
+    ("100 GB SSD", "fail"), ("100 GB available space (SSD required)", "fail"),
+    ("300 GB available space (SSD recommended)", "fail"),
+])
+def test_optional_and_required_storage(text, expected):
+    profile = {**PROFILE, "drive": {"free": 200 * GIB, "media": "HDD"}}
+    assert evaluate(parse("Storage: " + text), profile, {})["status"] == expected
+
+
+@pytest.mark.parametrize(("build", "expected"), [("22000", "fail"), ("22621", "pass"), (None, "unknown")])
+def test_windows_11_build_requirement(build, expected):
+    tier = parse("OS: Windows 11 build 22621+")
+    assert evaluate(tier, {**PROFILE, "build": build}, {})["status"] == expected
+    assert evaluate(parse("OS: Windows 10 build 19041+ or Windows 11"), PROFILE, {})["status"] == "pass"
+
+
+def test_ai_matrix_rejects_increasing_ranges():
+    from app.main import FpsEstimates
+    from pydantic import ValidationError
+    matrix = {resolution: {preset: {"min_fps": 30, "max_fps": 50} for preset in
+                          ("low", "medium", "high", "ultra")} for resolution in ("1080p", "1440p", "4K")}
+    FpsEstimates.model_validate(matrix)
+    for resolution, preset in (("4K", "low"), ("1080p", "ultra")):
+        bad = copy.deepcopy(matrix)
+        bad[resolution][preset] = {"min_fps": 60, "max_fps": 80}
+        with pytest.raises(ValidationError):
+            FpsEstimates.model_validate(bad)
+    matrix["1080p"]["medium"] = None
+    matrix["1080p"]["high"] = {"min_fps": 40, "max_fps": 50}
+    with pytest.raises(ValidationError):
+        FpsEstimates.model_validate(matrix)
+
+
+def test_gpu_simulation_settings_roundtrip_and_reset(tmp_path):
+    with client(tmp_path, offline=True) as web:
+        response = web.put("/api/pc", json={"gpu_override": "GeForce RTX 4060", "gpu_vram_gb": 8, "gpu_directx": "12"})
+        assert response.status_code == 200
+        gpu = response.json()["profile"]["gpu"]
+        assert gpu["vram"] == 8 * GIB and all(gpu[key] for key in ("dx10", "dx11", "dx12"))
+        assert web.get("/api/pc").json()["settings"]["gpu_vram_gb"] == 8
+        assert web.put("/api/pc", json={"gpu_vram_gb": 8}).status_code == 422
+        assert web.put("/api/pc", json={"gpu_override": "test", "gpu_vram_gb": -1}).status_code == 422
+        unknown = web.put("/api/pc", json={"gpu_override": "Different GPU"}).json()["profile"]["gpu"]
+        assert unknown["vram"] is None and unknown["dx12"] is None
+        reset = web.put("/api/pc", json={}).json()["profile"]["gpu"]
+        assert reset["name"] == GPU["name"] and reset["vram"] == GPU["vram"]
+
+
+def test_measured_fps_reports_cpu_match():
+    data = json.loads((ROOT / "data/benchmarks.json").read_bytes())
+    game = {"name": "Cyberpunk 2077", "year": 2020}
+    gpu = {"name": "GeForce RTX 2080 Ti", "vram": 11 * GIB}
+    assert measured_rows(data, game, gpu, "1080p", "Ryzen 7 9800X3D")["High"]["cpu_match"] is True
+    assert measured_rows(data, game, gpu, "1080p", "Intel Core i5-2500K")["High"]["cpu_match"] is False
+    assert measured_rows(data, game, gpu, "1080p", None)["High"]["cpu_match"] is None
+
+
+@pytest.mark.parametrize(("low", "high", "recommended_preset", "kept"), [
+    (20, 10, "low", False), (60, 40, "high", False), (40, 30, "high", True), (60, 40, "low", True),
+])
+def test_ai_recommendation_obeys_estimated_floor(tmp_path, low, high, recommended_preset, kept):
+    estimates = {resolution: {preset: {"min_fps": value, "max_fps": value + 10}
+                              for preset, value in (("low", low), ("medium", low), ("high", high), ("ultra", high))}
+                 for resolution in ("1080p", "1440p", "4K")}
+    content = {"summary": "Test", "estimates": estimates, "estimate_note": "Test",
+               "recommendation": {"resolution": "1080p", "preset": recommended_preset, "reason": "Steady 60 FPS"},
+               "suggestions": []}
+    def handler(request):
+        if request.url.host == "store.steampowered.com":
+            return httpx.Response(200, json=STEAM_FIXTURE)
+        if request.url.host == "api.groq.com":
+            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(content)}}]})
+        return httpx.Response(503)
+    with client(tmp_path, handler, groq_key="fixture") as web:
+        response = web.post(f"/api/games/{CYBERPUNK}/explain")
+        assert response.status_code == 200
+        recommendation = response.json()["recommendation"]
+        assert (recommendation is not None) is kept
+        if kept:
+            assert "Steady 60 FPS" not in recommendation["reason"]
+            assert ("trade-off" in recommendation["reason"]) is (low < 60)
+
+
+def test_multiple_windows_build_requirements():
+    tier = parse("OS: Windows 10 build 19041+ or Windows 11 build 22621+")
+    assert evaluate(tier, {**PROFILE, "build": "22000"}, {})["status"] == "fail"
+    assert evaluate(tier, {**PROFILE, "build": "22621"}, {})["status"] == "pass"
+    assert evaluate(tier, {**PROFILE, "os": "Windows 10", "build": "19041"}, {})["status"] == "pass"

@@ -337,6 +337,12 @@ def selected_profile(inventory, settings, refresh_space=False):
         gpu = {**(gpu if same_adapter else {
             "id": gpu["id"] if gpu else None, "vram": None, "dx10": None, "dx11": None, "dx12": None,
         }), "name": override}
+    if override:
+        if settings.get("gpu_vram_gb") is not None:
+            gpu["vram"] = round(settings["gpu_vram_gb"] * 1024**3)
+        directx = settings.get("gpu_directx", "unknown")
+        if directx != "unknown":
+            gpu.update({f"dx{version}": version <= int(directx) for version in (10, 11, 12)})
     cpu_override = settings.get("cpu_override")
     same_cpu = not cpu_override or cpu_override.casefold() == (inventory.get("cpu") or "").casefold().strip()
     return {"cpu": cpu_override or inventory.get("cpu"),

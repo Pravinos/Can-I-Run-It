@@ -146,7 +146,8 @@ async function flushTileVerdicts() {
 function renderTileVerdict(slot, id, result, index) {
   const states = {runs: ["RUNS", "pass"], playable: ["PLAYABLE", "mixed"],
     below: ["BELOW MIN", "fail"], unknown: ["NO DATA", "neutral"]};
-  const [label, tone] = states[result?.status] || states.unknown;
+  const [defaultLabel, tone] = states[result?.status] || states.unknown;
+  const label = result?.status === "unknown" ? ({partial: "PARTIAL DATA", unresolved: "UNVERIFIED", unavailable: "UNAVAILABLE"}[result.unknownReason] || "UNAVAILABLE") : defaultLabel;
   const badge = text("span", label, "tile-verdict " + tone);
   const fps = result?.fps;
   const delay = Math.min(index, 6) * motionTime("stagger");
@@ -701,6 +702,8 @@ async function myPc() {
   const drives = byId("drive-options");
   const cpuOverride = byId("cpu-override");
   const gpuOverride = byId("gpu-override");
+  const gpuVram = byId("gpu-vram");
+  const gpuDirectx = byId("gpu-directx");
   const rescan = byId("rescan");
   const form = byId("hardware-form");
   const activeProfile = byId("active-profile");
@@ -722,6 +725,7 @@ async function myPc() {
     inventoryList.setAttribute("aria-busy", String(loading));
     rescan.disabled = loading;
     for (const control of form.querySelectorAll("button, input, select")) control.disabled = loading;
+    if (!loading) simulationState();
   }
   function spec(label, iconName, value, note, merged, selected = false, key = iconName) {
     const card = text("div", "", "panel spec-card");
@@ -758,7 +762,11 @@ async function myPc() {
     item.firstElementChild.prepend(pictogram);
     return item;
   }
+  function simulationState() {
+    gpuVram.disabled = gpuDirectx.disabled = !gpuOverride.value.trim();
+  }
   function overrideState() {
+    simulationState();
     if (!currentInventory) return;
     const adapters = currentInventory.gpus;
     const adapter = gpu.value ? adapters.find(({id}) => id === gpu.value) : adapters.reduce(
@@ -879,6 +887,8 @@ async function myPc() {
     gpu.value = profile.gpu_selection === "manual" ? profile.gpu.id : "";
     cpuOverride.value = settings.cpu_override || "";
     gpuOverride.value = settings.gpu_override || "";
+    gpuVram.value = settings.gpu_vram_gb ?? "";
+    gpuDirectx.value = settings.gpu_directx || "unknown";
     overrideState();
     initialInventory = false;
     form.hidden = false;
@@ -896,7 +906,9 @@ async function myPc() {
     try {
       const data = await call("/api/pc", {method: "PUT", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({gpu_id: gpu.value || null, drive_id: drives.querySelector(":checked")?.value || null,
-          cpu_override: reset ? "" : cpuOverride.value, gpu_override: reset ? "" : gpuOverride.value})});
+          cpu_override: reset ? "" : cpuOverride.value, gpu_override: reset ? "" : gpuOverride.value,
+          gpu_vram_gb: reset || !gpuOverride.value.trim() || gpuVram.value === "" ? null : Number(gpuVram.value),
+          gpu_directx: reset || !gpuOverride.value.trim() ? "unknown" : gpuDirectx.value})});
       notifyDataChange();
       report(status, render(data));
       toast(reset ? "Overrides reset" : "Hardware settings saved");
@@ -1228,6 +1240,7 @@ function renderFps(rows, resolution, {initial = false, fullReveal = false, headl
     });
     else if (!initial && previous !== undefined) motion(number, [{opacity: .35}, {opacity: 1}], "dur-state");
     source.replaceChildren(badge(result.status));
+    if (result.status === "measured") source.append(text("span", result.cpu_match === true ? "Matching CPU" : result.cpu_match === false ? "Different CPU" : "CPU match unknown", "cell-note"));
     if (result.source) {
       const parts = [result.details, result.low ? "1% low: " + result.low + " FPS" : "", result.stale ? "Cached " + stamp(result.updated) : ""];
       source.append(details(result.source, parts.filter(Boolean).join(" · "), result.url));
@@ -1258,6 +1271,7 @@ function renderFps(rows, resolution, {initial = false, fullReveal = false, headl
   value.append(digits, text("span", " FPS", "preset-unit"));
   const metadata = [BADGES[headline.status][1], resolution, headline.preset];
   if (headline.cap) metadata.push("Model cap");
+  if (headline.status === "measured" && headline.cpu_match !== true) metadata.push(headline.cpu_match === false ? "Different CPU" : "CPU match unknown");
   highlight.replaceChildren(value, text("p", metadata.join(" · "), fullReveal ? "preset-note preset-entrance" : "preset-note"));
   if (initial && !fullReveal) digits.textContent = formatFps(next);
   else animateNumber(digits, next, {previous, format: formatFps, duration: initial ? "dur-number" : "dur-number-update",

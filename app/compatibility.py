@@ -351,8 +351,10 @@ def _os(requirement, profile):
         edition = profile.get("edition") or profile.get("os") or ""
         if re.search(r"enterprise|server", edition, re.I):
             return False
-    build = re.search(r"\bbuild\s+(\d+)\+", requirement, re.I)
-    if build and current[1] == "10":
+    for build in re.finditer(r"\bbuild\s+(\d+)\+", requirement, re.I):
+        build_versions = re.findall(r"windows\s*(11|10|8\.1|8|7)\b", requirement[:build.start()], re.I)
+        if build_versions and float(current[1]) != float(build_versions[-1]):
+            continue
         actual_build = str(profile.get("build") or "")
         if not actual_build.isdigit() or int(actual_build) < int(build[1]):
             return False if actual_build.isdigit() else None
@@ -369,7 +371,9 @@ def _storage(requirement, drive):
     required = size(requirement)
     available = drive.get("free")
     space = available >= required if required is not None and available is not None else None
-    if re.search(r"\bSSD\b|\bsolid.state\b", requirement, re.I):
+    mandatory_storage = re.sub(r"(?:SSD|solid.state drive)\s+(?:is\s+)?(?:recommended|optional)", "", requirement, flags=re.I)
+    mandatory_storage = re.sub(r"(?:recommended|optional)\s+(?:SSD|solid.state drive)", "", mandatory_storage, flags=re.I)
+    if re.search(r"\bSSD\b|\bsolid.state\b", mandatory_storage, re.I):
         media = drive.get("media")
         if media == "HDD" or space is False:
             return False
@@ -384,11 +388,27 @@ def _row(key, required, current, state, approximate=None, reason=None):
 
 
 def evaluate(tier, profile, rankings, partial=False):
-    fields = tier["fields"]
+    fields = dict(tier["fields"])
+    unresolved = []
+    for line in tier["text"].splitlines():
+        if line.partition(":")[0].strip().casefold() in LABELS:
+            continue
+        amount = r"(?:requires?\s+)?(?:at least\s+)?\d+(?:\.\d+)?\s*(?:Gi?B|Mi?B|Ti?B)\s+"
+        component = None
+        if re.fullmatch(amount + r"(?:of\s+)?RAM[.!]?", line, re.I):
+            component = "ram"
+        elif re.fullmatch(amount + r"(?:of\s+)?(?:available|free)\s+(?:disk\s+)?(?:space|storage)[.!]?", line, re.I):
+            component = "storage"
+        if component:
+            if component not in fields or (size(line) or 0) > (size(fields[component]) or 0):
+                fields[component] = line
+        elif re.search(r"\b(?:requires?|required)\b", line, re.I) and not re.search(
+                r"64.bit processor and operating system", line, re.I):
+            unresolved.append(line)
     gpu, drive = profile.get("gpu") or {}, profile.get("drive") or {}
     graphics = fields.get("gpu", "")
     gpu_specs = _gpu_specs(graphics, gpu) if graphics else None
-    rows = []
+    rows = [_row("notes", line, None, None, reason="This requirement could not be verified.") for line in unresolved]
     for key in ("cpu", "gpu", "ram", "os", "storage", "directx", "sse42", "tpm2"):
         requirement = fields.get(key)
         explicit_vram = fields.get("vram") if key == "gpu" else None
@@ -452,7 +472,14 @@ def evaluate(tier, profile, rankings, partial=False):
     notes = fields.get("notes", "")
     if re.search(r"\b(?:SSD|solid.state drive)\b\s*(?:is\s+)?required\b|\brequires?\s+(?:an?\s+)?SSD\b", notes, re.I):
         rows.append(_row("notes", "SSD required", drive.get("media"), {"SSD": True, "HDD": False}.get(drive.get("media"))))
-    mandatory = re.search(r"\b(?:feature level|shader model|vulkan|ray tracing|avx2?|opengl)\b", notes, re.I)
+    cpu_features = " ".join([fields.get("cpu", ""), notes])
+    for feature, pattern, label in (("avx2", r"\bAVX2\b", "AVX2"), ("avx", r"\bAVX\b", "AVX"),
+                                    ("sse42", r"\bSSE\s*4[ .]2\b", "SSE 4.2")):
+        if re.search(pattern, cpu_features, re.I) and feature not in fields:
+            state = profile.get(feature)
+            rows.append(_row("notes", label + " support", label if state else None, state,
+                             reason="CPU instruction support must be verified independently of model performance."))
+    mandatory = re.search(r"\b(?:feature level|shader model|vulkan|ray tracing|opengl)\b", notes, re.I)
     extra = gpu_specs is None and re.search(r"\b(?:feature level|shader model|vulkan|ray tracing|opengl)\b", graphics, re.I)
     if mandatory or extra:
         rows.append(_row("notes", notes if mandatory else graphics, None, None))

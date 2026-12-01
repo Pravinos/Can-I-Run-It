@@ -200,7 +200,10 @@
               <label><span>Evaluation GPU</span><span class="select-field"><select id="gpu-select"></select>{{ icon('chevron') }}</span></label>
               <label><span>CPU model override</span><input id="cpu-override" maxlength="160" placeholder="Use detected CPU"></label>
               <label><span>GPU model override</span><input id="gpu-override" maxlength="160" placeholder="Use selected GPU"></label>
+              <label><span>Simulated GPU VRAM (GB)</span><input id="gpu-vram" type="number" min="0" max="512" step="0.25" placeholder="Unknown" aria-describedby="simulation-help"></label>
+              <label><span>Simulated GPU DirectX support</span><span class="select-field"><select id="gpu-directx" aria-describedby="simulation-help"><option value="unknown">Unknown / detected</option><option value="10">DirectX 10</option><option value="11">DirectX 11</option><option value="12">DirectX 12</option></select>{{ icon('chevron') }}</span></label>
             </div>
+            <p id="simulation-help">Enter a GPU model override to use simulated VRAM and DirectX capabilities. These values are supplied by you, not detected.</p>
             <div class="actions"><button type="submit" class="primary">Save hardware</button><button type="button" class="secondary" id="reset">Reset overrides</button><a href="/" class="text-link" id="hardware-return"><span>Find a game</span>{{ icon('right') }}</a></div>
           </section>
         </form>

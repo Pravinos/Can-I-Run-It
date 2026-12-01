@@ -45,8 +45,8 @@ If PowerShell blocks the launcher script, start the server directly and open the
 | Where | What you can do and see |
 | --- | --- |
 | **Games** | Search the catalog by title or look up a Steam store link. Reopen games from **Recent searches**, or browse **Top new releases on Steam** and **Most played on Steam** when chart data is available. Recent searches are saved in your browser. |
-| **My Library** | Reopen games you saved with **Add to library** on the game page. See each game's compatibility verdict and 1080p FPS when available for your current hardware settings. Saved games are kept in the app's local database. |
-| **My PC** | See your processor, graphics adapters and dedicated video memory, installed RAM, Windows version, and the free space and type of each detected drive. Pick the GPU and install drive to evaluate, or enter CPU and GPU model overrides to try a potential upgrade. Use **Rescan** to read the current hardware again and **Reset overrides** to clear the typed model names. |
+| **My Library** | Reopen games you saved with **Add to library** on the game page. See each game's compatibility verdict and 1080p FPS when available for your current hardware settings. Saved games are kept in the app's local database. Cards distinguish partial requirements, unverified hardware, and unavailable data. |
+| **My PC** | See your processor, graphics adapters and dedicated video memory, installed RAM, Windows version, and the free space and type of each detected drive. Pick the GPU and install drive to evaluate, or enter CPU and GPU model overrides to try a potential upgrade. For a GPU override, optionally enter its dedicated VRAM and DirectX support to simulate those checks. Use **Rescan** to read the current hardware again and **Reset overrides** to clear the typed model names. |
 | **Game page** | Compare your setup with the game's requirements component by component. Expand the source text to see the original requirements. Use **Change hardware** to edit the setup and return to the game. |
 | **Settings** | See which data sources are available and when saved data was updated. Use **Refresh data** online to update the game catalog, FPS benchmarks, and online hardware rankings. If a source fails to refresh, the app keeps its last usable data. Settings also shows the network mode and whether Groq is configured. |
 
@@ -64,7 +64,7 @@ In this example, Cyberpunk 2077 meets all minimum requirements on a Ryzen 5 5600
 - **Matches available requirements** means all listed checks passed for a game with partial catalog data.
 - **Unable to verify** means the scan or the available reference data left a check unresolved. See the row for details. An **Approximate** label identifies a comparison based on benchmark scores for different hardware models.
 
-**Expected FPS** shows average frames per second (FPS) for Low, Medium, High, and Ultra at the selected resolution. **Measured** results come from a matching benchmark. **Estimated** results come from a reference value or forecast. **Unavailable** means the app has no usable result for that combination. Expand a source to see its benchmark settings or estimate details, including 1% low FPS when available.
+**Expected FPS** shows average frames per second (FPS) for Low, Medium, High, and Ultra at the selected resolution. **Measured** results come from a matching GPU benchmark. A visible CPU label distinguishes matching CPUs, different CPUs, and unknown CPU matches; a different CPU can materially change your FPS. **Estimated** results come from a reference value or forecast. **Unavailable** means the app has no usable result for that combination. Expand a source to see its benchmark settings or estimate details, including 1% low FPS when available.
 
 ![Cyberpunk 2077 at 1080p with estimated FPS for Low, Medium, High, and Ultra and a 60 FPS reference marker](docs/screenshots/expected-fps.png)
 

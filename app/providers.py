@@ -144,6 +144,7 @@ def measured_rows(data, game, gpu, resolution, cpu):
                 row.get("source") == "official", date if isinstance(date, str) else "")
         if preset not in matches or rank > matches[preset][0]:
             matches[preset] = (rank, {"status": "measured", "fps": avg, "low": num(row.get("p1_low")),
+                                     "cpu_match": cpu_model == cpu_identity(benchmark_cpu) if cpu_model and cpu_identity(benchmark_cpu) else None,
                                      "source": "Open GPU Benchmarks", "url": BENCHMARK + "/benchmarks/",
                                      "details": " · ".join(item for item in details if isinstance(item, str) and item)})
     return {preset: result for preset, (_, result) in matches.items()}

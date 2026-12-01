@@ -82,6 +82,14 @@ class HardwareSettings(BaseModel):
     drive_id: str | None = Field(None, max_length=10)
     cpu_override: str = Field("", max_length=160)
     gpu_override: str = Field("", max_length=160)
+    gpu_vram_gb: float | None = Field(None, ge=0, le=512, allow_inf_nan=False)
+    gpu_directx: Literal["unknown", "10", "11", "12"] = "unknown"
+
+    @model_validator(mode="after")
+    def require_gpu_override(self):
+        if not self.gpu_override and (self.gpu_vram_gb is not None or self.gpu_directx != "unknown"):
+            raise ValueError("Enter a GPU model to simulate its memory and capabilities")
+        return self
 
 
 class Suggestion(BaseModel):
@@ -116,6 +124,19 @@ class FpsEstimates(BaseModel):
     full_hd: PresetEstimates = Field(alias="1080p")
     qhd: PresetEstimates = Field(alias="1440p")
     uhd: PresetEstimates = Field(alias="4K")
+
+    @model_validator(mode="after")
+    def check_matrix(self):
+        presets = ("low", "medium", "high", "ultra")
+        resolutions = (self.full_hd, self.qhd, self.uhd)
+        sequences = [[getattr(row, preset) for preset in presets] for row in resolutions]
+        sequences += [[getattr(row, preset) for row in resolutions] for preset in presets]
+        for sequence in sequences:
+            values = [value for value in sequence if value is not None]
+            for previous, current in zip(values, values[1:]):
+                if current.min_fps > previous.min_fps or current.max_fps > previous.max_fps:
+                    raise ValueError("FPS cannot increase with resolution or quality")
+        return self
 
 
 class Recommendation(BaseModel):
@@ -378,7 +399,8 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
             tiers = compatibility(game, profile, rankings)
         else:
             rows = await fps_task
-        return {"tiers": tiers, "status": verdict_status(tiers), "fpsRows": rows,
+        return {"tiers": tiers, "status": verdict_status(tiers),
+                "unknownReason": ("partial" if game["partial"] else "unresolved" if any(tier["rows"] for tier in tiers.values()) else "unavailable"), "fpsRows": rows,
                 "headlineFps": headline_fps(rows)}
 
     def profile_hash(profile):
@@ -431,6 +453,7 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
                     raise
                 result = await cached_result(request.app.state.providers, game, profile, fingerprint)
             entry["status"] = result["status"]
+            entry["unknownReason"] = result["unknownReason"]
             headline = result["headlineFps"]
             if headline:
                 entry.update(fps=headline.get("range") or headline.get("fps"), fpsSource=headline["status"],
@@ -497,7 +520,7 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         }
         schema = Explanation.model_json_schema()
         context = json.dumps(relevant, sort_keys=True)
-        cache_key = hashlib.sha256(json.dumps([GROQ_MODEL, EXPLANATION_PROMPT, schema, context]).encode()).hexdigest()
+        cache_key = hashlib.sha256(json.dumps(["validated-estimates-v2", GROQ_MODEL, EXPLANATION_PROMPT, schema, context]).encode()).hexdigest()
 
         async def load():
             try:
@@ -525,8 +548,15 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         accepted = validate_suggestions(game, explanation.suggestions[:8]) if game["source"] == "Steam" else []
         estimates = explanation.estimates.model_dump(by_alias=True)
         recommendation = explanation.recommendation
-        if recommendation and estimates[recommendation.resolution][recommendation.preset] is None:
-            recommendation = None
+        if recommendation:
+            chosen = estimates[recommendation.resolution][recommendation.preset]
+            floor = 60 if any(value and value["min_fps"] >= 60 for row in estimates.values() for value in row.values()) else 30
+            if chosen is None or chosen["min_fps"] < floor:
+                recommendation = None
+            else:
+                recommendation = recommendation.model_copy(update={"reason":
+                    f"Estimated {chosen['min_fps']}-{chosen['max_fps']} FPS at native resolution. " +
+                    ("Targets at least 60 FPS." if chosen["min_fps"] >= 60 else "Targets playable performance with a frame-rate trade-off.")})
         updated_tiers = compatibility(game, profile, rankings) if accepted else None
         return {"summary": explanation.summary[:1000], "estimates": estimates,
                 "estimate_note": explanation.estimate_note[:600], "stale": stale,
