@@ -12,6 +12,7 @@ from app.hardware import _unique_pci_adapters, selected_profile
 from app.main import ORIGIN, ROOT, Suggestion, create_app, validate_suggestions
 from app.offline_data import cpu_rendering_scores, reference_scores
 from app.providers import Providers, csv_fps, measured_rows, steam_payload
+from app.steam_library import installed_apps
 from app.storage import Storage
 
 HEADERS = {"X-Requested-With": "CanIRunIt", "Origin": ORIGIN}
@@ -35,6 +36,153 @@ def client(tmp_path, handler=None, groq_key="", offline=False):
 def use_gpu(web):
     response = web.put("/api/pc", json={"gpu_id": "nvidia", "drive_id": "C:"})
     assert response.status_code == 200, response.text
+
+
+def test_steam_scan_and_selective_import(tmp_path):
+    steam, secondary = tmp_path / "Steam", tmp_path / "Second library"
+    (steam / "steamapps").mkdir(parents=True)
+    escaped = str(secondary).replace("\\", "\\\\")
+    (steam / "steamapps/libraryfolders.vdf").write_text(f'"libraryfolders"\n{{\n "1"\n {{\n "path" "{escaped}"\n }}\n}}', encoding="utf-8")
+
+    def manifest(root, appid, name, flags):
+        (root / f"steamapps/common/{name}").mkdir(parents=True)
+        (root / f"steamapps/appmanifest_{appid}.acf").write_text(
+            f'"AppState"\n{{\n "appid" "{appid}"\n "name" "{name}"\n "installdir" "{name}"\n "StateFlags" "{flags}"\n}}', encoding="utf-8-sig")
+
+    manifest(steam, "620", "Portal 2", 4)
+    manifest(secondary, "400", "Portal", 4)
+    manifest(secondary, "500", "Still Downloading", 2)
+    scanner = lambda: installed_apps([steam])
+    assert scanner() == [{"id": "400", "name": "Portal"}, {"id": "620", "name": "Portal 2"}]
+    app = create_app(tmp_path / "app.sqlite3", offline=True, steam_scanner=scanner)
+    with TestClient(app, base_url=ORIGIN, headers=HEADERS) as web:
+        path = "/api/steam-installed"
+        assert all(not game["saved"] for game in web.get(path).json()["games"])
+        assert web.post(path + "/import", json={"appIds": ["620", "500"]}).status_code == 422
+        assert web.post(path + "/import", json={"appIds": ["620"]}).json() == {"added": 1}
+        assert web.post(path + "/import", json={"appIds": ["620"]}).json() == {"added": 0}
+        assert [game["id"] for game in web.get("/api/library").json()["games"]] == ["620"]
+        assert [game["saved"] for game in web.get(path).json()["games"]] == [False, True]
+
+
+def test_discovery_uses_selected_hardware_and_fps_filters(tmp_path):
+    with client(tmp_path, offline=True) as web:
+        use_gpu(web)
+        store = Storage(tmp_path / "app.sqlite3")
+        header = "name,release_year,steam_appid,min_cpu,min_gpu,min_ram_gb,rec_cpu,rec_gpu,rec_ram_gb,page_url,fps_1080p_high_rtx_4060\n"
+        row = lambda name, appid, ram, fps: f"{name},2025,{appid},AMD Ryzen 5 1600,NVIDIA GeForce RTX 4060,{ram},AMD Ryzen 5 1600,NVIDIA GeForce RTX 4060,64,,{fps}\n"
+        upcoming = row("Test Upcoming", 80004, 8, 100).replace(",2025,", ",9999,")
+        store.import_catalog((header + row("Test Match", 80001, 8, 100) + row("Test Too Much RAM", 80002, 128, 100) +
+                              row("Test No FPS", 80003, 8, "") + upcoming).encode(), "test")
+        path = "/api/discover"
+        matches = web.get(path, params={"q": "Test", "target": 60}).json()
+        assert [(game["name"], game["partial"], game["fps"]["fps"]) for game in matches["games"]] == [("Test Match", True, 100)]
+        assert matches["next"] is None
+        assert len(web.get(path, params={"q": "Test"}).json()["games"]) == 2
+        assert web.get(path, params={"q": "Test", "tier": "recommended"}).json()["games"] == []
+        assert web.get(path, params={"q": "Test", "target": 60, "resolution": "4K"}).json()["games"] == []
+        assert web.get(path, params={"q": "%"}).json()["games"] == []
+        assert web.put("/api/pc", json={"gpu_id": "igpu"}).status_code == 200
+        assert web.get(path, params={"q": "Test", "target": 60}).json()["games"] == []
+
+
+def test_library_metrics_report_space_and_fastest_preset(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.hardware.drive_free", lambda drive: 10 * GIB)
+
+    def handler(request):
+        if request.url.host == "store.steampowered.com":
+            return httpx.Response(200, json=STEAM_FIXTURE)
+        return httpx.Response(404)
+
+    with client(tmp_path, handler) as web:
+        use_gpu(web)
+        result = web.post("/api/library/metrics", json={"appIds": [CYBERPUNK, "missing"]}).json()["results"]
+        assert result[0]["space"] == "short"
+        rows = web.get(f"/api/games/{CYBERPUNK}/fps").json()
+        assert result[0]["peakFps"] == max(row.get("range", [row.get("fps")])[0] for row in rows if row.get("fps") is not None)
+        assert result[1]["space"] == "unknown" and result[1]["peakFps"] is None
+
+
+def test_saved_profiles_preserve_snapshots_and_restore_settings(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.hardware.drive_free", lambda drive: drive.get("free"))
+    with client(tmp_path, offline=True) as web:
+        use_gpu(web)
+        original = web.get("/api/pc").json()
+        response = web.post("/api/profiles", json={"name": "  Desktop  "})
+        assert response.status_code == 201
+        saved = response.json()
+        assert saved["name"] == "Desktop"
+        assert saved["profile"] == original["profile"]
+        assert web.put("/api/pc", json={"gpu_override": "GeForce RTX 4070", "gpu_vram_gb": 12}).status_code == 200
+        assert web.get("/api/profiles").json()["profiles"][0]["profile"] == original["profile"]
+        renamed = web.patch(f'/api/profiles/{saved["id"]}', json={"name": "Original PC"}).json()
+        assert renamed["saved_at"] == saved["saved_at"]
+        restored = web.post(f'/api/profiles/{saved["id"]}/restore').json()
+        assert restored["settings"] == original["settings"]
+        assert restored["profile"] == original["profile"]
+    with client(tmp_path, offline=True) as web:
+        assert web.get("/api/profiles").json()["profiles"][0]["name"] == "Original PC"
+        assert web.delete(f'/api/profiles/{saved["id"]}').status_code == 200
+        assert web.get("/api/profiles").json() == {"profiles": []}
+        assert web.post(f'/api/profiles/{saved["id"]}/restore').status_code == 404
+
+
+def test_profile_comparison_uses_saved_hardware_and_resolution(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.hardware.drive_free", lambda drive: drive.get("free"))
+    with client(tmp_path, offline=True) as web:
+        use_gpu(web)
+        baseline = web.post("/api/profiles", json={"name": "Before"}).json()
+        expected_before = web.get(f"/api/games/{CYBERPUNK}/result").json()
+        assert web.put("/api/pc", json={"gpu_override": "GeForce RTX 4070", "gpu_vram_gb": 12}).status_code == 200
+        candidate = web.post("/api/profiles", json={"name": "After"}).json()
+        expected_after = web.get(f"/api/games/{CYBERPUNK}/result").json()
+        after_4k = web.get(f"/api/games/{CYBERPUNK}/fps?resolution=4K").json()
+        use_gpu(web)
+        before_4k = web.get(f"/api/games/{CYBERPUNK}/fps?resolution=4K").json()
+        payload = {"baseline": baseline["id"], "candidate": candidate["id"], "appIds": [CYBERPUNK, "missing", CYBERPUNK]}
+        response = web.post("/api/comparison", json=payload)
+        assert response.status_code == 200
+        result = response.json()
+        assert len(result["games"]) == 2
+        assert result["games"][1]["error"] == "Game data unavailable."
+        for side, expected in (("baseline", expected_before), ("candidate", expected_after)):
+            assert result["games"][0][side] == {key: expected[key] for key in ("tiers", "fpsRows")}
+        result_4k = web.post("/api/comparison", json={**payload, "resolution": "4K"}).json()["games"][0]
+        assert result_4k["baseline"]["fpsRows"] == before_4k
+        assert result_4k["candidate"]["fpsRows"] == after_4k
+        assert web.get("/api/pc").json()["profile"] == baseline["profile"]
+        assert web.post("/api/comparison", json={**payload, "baseline": "missing"}).status_code == 404
+        assert web.post("/api/comparison", json={**payload, "appIds": [CYBERPUNK] * 21}).status_code == 422
+
+
+def test_ram_override_persists_restores_and_changes_game_checks(tmp_path):
+    with client(tmp_path, offline=True) as web:
+        original = web.get("/api/pc").json()["inventory"]["ram"]
+        for invalid in (0, -1, 4097, "NaN", "Infinity"):
+            assert web.put("/api/pc", json={"ram_override_gb": invalid}).status_code == 422
+        pc = web.put("/api/pc", json={"ram_override_gb": 4}).json()
+        assert pc["profile"]["ram"] == 4 * GIB
+        assert pc["inventory"]["ram"] == original
+        game = web.get(f"/api/games/{CYBERPUNK}/compatibility").json()
+        ram = next(row for row in game["tiers"]["minimum"]["rows"] if row["key"] == "ram")
+        assert ram["status"] == "fail"
+        saved = web.post("/api/profiles", json={"name": "RAM upgrade"}).json()
+        assert saved["settings"]["ram_override_gb"] == 4
+        assert web.put("/api/pc", json={"ram_override_gb": None}).json()["profile"]["ram"] == original
+        assert web.post(f'/api/profiles/{saved["id"]}/restore').json()["profile"]["ram"] == 4 * GIB
+        assert web.post("/api/pc/rescan").json()["profile"]["ram"] == 4 * GIB
+    with client(tmp_path, offline=True) as web:
+        assert web.get("/api/pc").json()["profile"]["ram"] == 4 * GIB
+        assert web.put("/api/pc", json={}).json()["profile"]["ram"] == original
+
+
+def test_profile_validation_and_local_origin(tmp_path):
+    with client(tmp_path, offline=True) as web:
+        for name in ("", "   ", "x" * 81):
+            assert web.post("/api/profiles", json={"name": name}).status_code == 422
+        assert web.post("/api/profiles", json={"name": "PC", "profile": {}}).status_code == 422
+        assert web.post("/api/profiles", json={"name": "PC"}, headers={"origin": "https://example.com"}).status_code == 403
+        assert web.patch("/api/profiles/missing", json={"name": "PC"}).status_code == 404
 
 
 def test_offline_search_permissions_and_hardware(tmp_path):
@@ -282,6 +430,7 @@ def test_fresh_server_scans_its_own_pc(tmp_path):
     ("Dual Core 3.0 GHz+", "2GB VRAM / DirectX 10+ support"),
     ("4-core processor @ 3200 MHz", "DirectX 11 and 4 GB of dedicated video memory"),
     ("3.2 GHz", "4 GiB VRAM"),
+    ("3.2 GHz", "4 GB VRAM with support for Vulkan 1.2"),
     ("Quad-core CPU", "DirectX 12"),
 ])
 def test_generic_requirements_pass_from_detected_hardware(cpu, graphics):
@@ -291,6 +440,7 @@ def test_generic_requirements_pass_from_detected_hardware(cpu, graphics):
     tier = parse(f"Processor: {cpu}<br>Graphics: {graphics}")
     result = evaluate(tier, profile, {})
     assert result["status"] == "pass"
+    assert [row["key"] for row in result["rows"]] == (["cpu"] if graphics == "DirectX 12" else ["cpu", "gpu"])
     assert all(row["reason"] and not row["approximate"] for row in result["rows"])
     assert evaluate(tier, profile, {}, partial=True)["status"] == "unknown"
 
@@ -302,19 +452,16 @@ def test_generic_requirements_fail_or_remain_unknown_based_on_available_specs():
 
     unknown = {**PROFILE, "cpu_cores": 6, "gpu": {**GPU, "dx11": False}}
     assert evaluate(tier, unknown, {})["status"] == "unknown"
-    assert evaluate(parse("DirectX: Version 10"), unknown, {})["status"] == "unknown"
     unsupported = {**unknown, "gpu": {**unknown["gpu"], "dx10": False}}
-    assert evaluate(parse("DirectX: Version 10"), unsupported, {})["status"] == "fail"
+    assert evaluate(parse("DirectX: Version 10"), unsupported, {}) == {"status": "missing", "rows": [], "target": None}
 
     inventory = {**INVENTORY, "cpu_cores": 6, "cpu_clock_mhz": 3500, "gpus": [{**GPU, "dx11": True}]}
     overridden = selected_profile(inventory, {"cpu_override": "Unknown CPU", "gpu_override": "Unknown GPU"})
     assert [row["status"] for row in evaluate(tier, overridden, {})["rows"]] == ["unknown", "unknown"]
     assert evaluate(tier, selected_profile(inventory, {}), {})["status"] == "pass"
 
-    ambiguous = parse("CPU: Dual Core 2.4 GHz with AVX2<br>Graphics: 2 GB VRAM or DirectX 10 support")
-    assert [row["status"] for row in evaluate(ambiguous, selected_profile(inventory, {}), {})["rows"]] == [
-        "unknown", "unknown", "unknown",
-    ]
+    mixed = parse("CPU: Dual Core 2.4 GHz with AVX2<br>Graphics: 2 GB VRAM or DirectX 10 support")
+    assert [row["status"] for row in evaluate(mixed, selected_profile(inventory, {}), {})["rows"]] == ["pass", "pass"]
 
 
 def test_compatibility_alternatives_and_drive():
@@ -325,13 +472,14 @@ def test_compatibility_alternatives_and_drive():
     result = evaluate(requirements, profile, {})
     assert result["status"] == "pass"
     statuses = {row["key"]: row["status"] for row in result["rows"]}
-    assert statuses["gpu"] == "pass" and "vram" not in statuses
+    assert list(statuses) == ["cpu", "gpu", "ram", "os", "storage"]
+    assert statuses["gpu"] == "pass"
     low = {**profile, "ram": 8 * GIB, "drive": {"id": "D:", "free": 50 * GIB, "media": "HDD"}}
     rows = {row["key"]: row["status"] for row in evaluate(requirements, low, {})["rows"]}
-    assert rows["ram"] == rows["storage"] == rows["notes"] == "fail"
+    assert rows["ram"] == rows["storage"] == "fail"
     assert evaluate(requirements, {**profile, "os": "Windows 7"}, {})["status"] == "fail"
     unknown = {**profile, "gpu": {**profile["gpu"], "dx12": None}}
-    assert evaluate(requirements, unknown, {})["status"] == "unknown"
+    assert evaluate(requirements, unknown, {})["status"] == "pass"
 
 
 @pytest.mark.parametrize(("cpu", "minimum", "recommended"), [
@@ -651,9 +799,9 @@ def test_cpu_override_preserves_features_for_the_detected_model():
 
 
 def test_league_profile_with_duplicate_gpus_and_reserved_vram(tmp_path, monkeypatch):
-    card = {"id": "gpu0", "name": "NVIDIA GeForce GTX 1660 SUPER", "vram": 6255804416, "dx11": True, "dx12": True}
+    card = {"id": "gpu0", "name": "NVIDIA GeForce GTX 1660 SUPER", "vram": 6255804416}
     inventory = {**INVENTORY, "cpu": "AMD Ryzen 5 5600 6-Core Processor",
-                 "sse42": True, "tpm2": True, "edition": "Core",
+                 "sse42": False, "tpm2": False, "edition": "Core",
                  "gpus": [card, {**card, "id": "gpu1"}], "drives": [PROFILE["drive"]]}
     monkeypatch.setattr("app.hardware.drive_free", lambda drive: drive["free"])
     app = create_app(tmp_path / "app.sqlite3", scanner=lambda: inventory, offline=True)
@@ -666,6 +814,7 @@ def test_league_profile_with_duplicate_gpus_and_reserved_vram(tmp_path, monkeypa
         assert game["tiers"]["minimum"]["target"] == "Low at 1024 × 768"
         for tier in game["tiers"].values():
             assert tier["status"] == "pass"
+            assert [row["key"] for row in tier["rows"]] == ["cpu", "gpu", "ram", "os", "storage"]
             assert {row["key"]: row["score_source"] for row in tier["rows"]}["gpu"] == "PCGameBenchmarks"
         rows = web.get(path + "/fps").json()
         assert rows[2]["cap"] and rows[2]["fps"] == 360
@@ -684,23 +833,21 @@ def test_scaled_fps_preserves_model_and_engine_caps():
     ("Requires at least 64 GB RAM.", "fail"),
     ("Requires at least 12 GB RAM.", "pass"),
     ("Requires 120 GB available space.", "fail"),
-    ("Requires an unsupported hardware feature.", "unknown"),
+    ("Requires an unsupported hardware feature.", "pass"),
 ])
 def test_unlabelled_mandatory_requirements(requirement, expected):
     tier = parse("Processor: AMD Ryzen 5 1600<br>" + requirement)
     result = evaluate(tier, PROFILE, {})
     assert result["status"] == expected
-    assert len(result["rows"]) == 2
+    assert len(result["rows"]) == (1 if "hardware feature" in requirement else 2)
 
 
-@pytest.mark.parametrize(("feature", "state", "expected"), [
-    ("AVX2", None, "unknown"), ("AVX2", False, "fail"), ("AVX2", True, "pass"),
-    ("AVX", None, "unknown"), ("SSE 4.2", False, "fail"),
-])
-def test_cpu_instruction_requirements_independent_of_model(feature, state, expected):
-    key = {"AVX2": "avx2", "AVX": "avx", "SSE 4.2": "sse42"}[feature]
+@pytest.mark.parametrize("feature", ["AVX", "AVX2", "SSE 4.2"])
+def test_cpu_instruction_requirements_do_not_affect_compatibility(feature):
     tier = parse(f"Processor: AMD Ryzen 5 1600 ({feature} required)")
-    assert evaluate(tier, {**PROFILE, key: state}, {})["status"] == expected
+    result = evaluate(tier, PROFILE, {})
+    assert result["status"] == "pass"
+    assert [row["requirement"] for row in result["rows"]] == ["AMD Ryzen 5 1600"]
 
 
 @pytest.mark.parametrize(("text", "expected"), [

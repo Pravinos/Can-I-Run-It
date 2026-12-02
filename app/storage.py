@@ -5,6 +5,7 @@ import json
 import sqlite3
 import time
 from contextlib import contextmanager
+from datetime import date
 
 CATALOG_SOURCE = "https://huggingface.co/datasets/pcgamebenchmarks/pc-game-system-requirements-fps"
 
@@ -55,6 +56,15 @@ class Storage:
         with self.connect() as db:
             return tuple(db.execute("SELECT key, updated FROM records WHERE namespace='data' ORDER BY key"))
 
+    def profiles(self):
+        with self.connect() as db:
+            rows = db.execute("SELECT key, value, updated FROM records WHERE namespace='profiles' ORDER BY updated DESC, key").fetchall()
+        return [{"id": key, **json.loads(value), "saved_at": updated} for key, value, updated in rows]
+
+    def remove_profile(self, key):
+        with self.connect() as db:
+            db.execute("DELETE FROM records WHERE namespace='profiles' AND key=?", (key,))
+
     def import_catalog(self, raw, version):
         reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline=""))
         required = {"name", "release_year", "steam_appid", "min_cpu", "min_gpu", "min_ram_gb",
@@ -104,6 +114,14 @@ class Storage:
             row = db.execute("SELECT value FROM games WHERE id=?", (key,)).fetchone()
         return json.loads(row[0]) if row else None
 
+    def discovery_candidates(self, query, offset, limit):
+        escaped = query.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        with self.connect() as db:
+            return [(key, name, year, json.loads(value)) for key, name, year, value in db.execute("""
+                SELECT id, name, year, value FROM games WHERE name LIKE ? ESCAPE '!' AND (year IS NULL OR year <= ?)
+                ORDER BY year DESC, name COLLATE NOCASE, id LIMIT ? OFFSET ?
+            """, (f"%{escaped}%", date.today().year, limit, offset))]
+
     def library_games(self):
         with self.connect() as db:
             db.row_factory = sqlite3.Row
@@ -116,11 +134,15 @@ class Storage:
             return db.execute("SELECT 1 FROM library WHERE id=?", (key,)).fetchone() is not None
 
     def save_library_game(self, game):
+        self.add_library_games([game])
+
+    def add_library_games(self, games):
         with self.connect() as db:
-            db.execute("""
+            cursor = db.executemany("""
                 INSERT INTO library (id, name, year, header_art, saved_at) VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO NOTHING
-            """, (game["id"], game["name"], game.get("year"), game.get("header_art"), time.time()))
+            """, [(game["id"], game["name"], game.get("year"), game.get("header_art"), time.time()) for game in games])
+            return cursor.rowcount
 
     def remove_library_game(self, key):
         with self.connect() as db:

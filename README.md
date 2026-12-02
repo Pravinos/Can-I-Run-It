@@ -1,6 +1,6 @@
 ﻿# Can I Run It?
 
-Check whether your Windows PC meets a game's minimum and recommended requirements, and see what frame rates to expect at different graphics settings when performance data is available. The app runs on your PC and opens in your browser. You can check your current setup or try a different CPU or GPU model before upgrading.
+Check whether your Windows PC meets a game's minimum and recommended requirements, and see what frame rates to expect at different graphics settings when performance data is available. The app runs on your PC and opens in your browser. You can check your current setup or try a different CPU, GPU or RAM capacity before upgrading.
 
 ![Games screen with animated search hints, a PC summary, and recent game cards with compatibility and FPS badges](docs/screenshots/games.png)
 
@@ -47,7 +47,7 @@ If PowerShell blocks the launcher script, start the server directly and open the
 | --- | --- |
 | **Games** | Search the catalog by title or look up a Steam store link. Reopen games from **Recent searches**, or browse **Top new releases on Steam** and **Most played on Steam** when chart data is available. Recent searches are saved in your browser. |
 | **My Library** | Reopen games you saved with **Add to library** on the game page. See each game's compatibility verdict and 1080p FPS when available for your current hardware settings. Saved games are kept in the app's local database. Cards distinguish partial requirements, unverified hardware, and unavailable data. |
-| **My PC** | See your processor, graphics adapters and dedicated video memory, installed RAM, Windows version, and the free space and type of each detected drive. Pick the GPU and install drive to evaluate, or enter CPU and GPU model overrides to try a potential upgrade. For a GPU override, optionally enter its dedicated VRAM and DirectX support to simulate those checks. Use **Rescan** to read the current hardware again and **Reset overrides** to clear the typed model names. |
+| **My PC** | See your processor, graphics adapters and dedicated video memory, installed RAM, Windows version, and the free space and type of each detected drive. Pick the GPU and install drive to evaluate, or enter CPU, GPU and RAM overrides to try a potential upgrade. Leave the RAM override blank to use detected system memory. For a GPU override, enter dedicated VRAM to check video memory requirements. Use **Rescan** to read the current hardware again and **Reset overrides** to clear CPU, GPU and RAM overrides. |
 | **Game page** | Compare your setup with the game's requirements component by component. Expand the source text to see the original requirements. Use **Change hardware** to edit the setup and return to the game. |
 | **Settings** | See which data sources are available and when saved data was updated. Use **Refresh data** online to update the game catalog, FPS benchmarks, and online hardware rankings. If a source fails to refresh, the app keeps its last usable data. Settings also shows the network mode and whether Groq is configured. |
 
@@ -63,10 +63,30 @@ Save a game from its results page using **Add to library**. The bookmark button 
 - Cards show **RUNS**, **PLAYABLE**, or **BELOW MIN**; available FPS values are for 1080p, with **≈** identifying estimates. **PARTIAL DATA**, **UNVERIFIED**, and **UNAVAILABLE** distinguish incomplete requirements from unresolved checks and missing data.
 - Remove a game with its card's **×** button or **Remove from library** on the game page. An empty library offers **Browse games** to get started again.
 - Saved games persist in the local database across browser sessions. **Recent searches** is a separate, browser-local history with its own remove controls.
+- Filter your library by compatibility, available disk space, or minimum 1080p FPS. Sort by recently saved, title, or highest 1080p FPS. FPS filters and sorting use the fastest available preset and the lower end of any range. The disk space filter compares the selected drive's free space with the listed minimum space.
+- To bring in installed Steam titles, choose **Scan Steam libraries**, select the titles you want, and add them to your library. The scan reads installation manifests on this PC and works offline. Some installed Steam apps may have no compatibility data.
 
 Artwork falls back to a bookmark when a poster cannot load. Loading placeholders, keyboard focus handling, and a retry action keep the library usable while data loads or a request fails.
 
+## Saved PC profiles and upgrade comparisons
+
+In **My PC**, save your hardware settings, then enter a name under **Saved PC profiles** and select **Save current profile**. Save your original setup before changing overrides, then save another profile for a planned upgrade. Profiles persist in the local database and retain their captured CPU, GPU, RAM, Windows details, and disk space.
+
+You can rename or delete profiles, or select **Load overrides** to restore their CPU, GPU, RAM override, and drive settings on this PC. When no RAM override was saved, loading uses detected RAM. Windows details still come from this PC; it does not change the stored snapshot.
+
+In **My Library**, select two profiles under **Compare PC profiles**, choose a resolution, and select **Compare library**. Each saved game shows minimum and recommended compatibility and Low, Medium, High, and Ultra FPS side by side. Measured and estimated results retain their source labels, CPU-match information, ranges, and model caps. Missing data stays unavailable. Snapshot dates and captured free space are shown; FPS from different sources or benchmark CPUs should not be read as a controlled upgrade measurement.
+
+In **My PC → Saved PC profiles → Add a gaming laptop**, choose **Online catalog · Notebookcheck**, enter a model such as **MSI Cyborg 15 A13VF**, and select **Search laptops**. Select a result to load its specifications, confirm the listed CPU/GPU configuration, adjust installed RAM and Windows if needed, and select **Create laptop profile**. Available install space is optional and stays unknown when blank; advertised SSD capacity is not free space.
+
+Select **Use for game checks** on the saved laptop to use its complete snapshot throughout Games, Discover, and My Library. **Use this PC** returns to the host's saved hardware settings. Rescanning does not replace an active laptop. Deleting the active laptop returns checks to this PC. Laptop profiles also work in side-by-side comparisons, and saving the current profile while a laptop is active preserves its laptop metadata.
+
+Online search uses [Notebookcheck's public laptop catalog](https://www.notebookcheck.net/Laptop-Search.8223.0.html), with **no account or API key**. Coverage is limited to its listings, and a listed configuration may differ from your regional SKU or upgraded hardware. The review shows the source link and retrieval time. Search results and loaded specs are cached locally; previously retrieved data remains available offline or during an outage and is labeled accordingly. Saved profiles keep their own copy. This is a public website integration, so upstream layout changes or access restrictions can temporarily interrupt live search.
+
+**Starter catalog ? Offline** remains available with six manufacturer-verified ASUS, Lenovo and MSI configurations. Mobile GPUs remain distinct from desktop GPUs; unknown capabilities stay unverified and desktop-only FPS estimates are not substituted. GPU power limits are retained when documented, but do not imply that a benchmark was measured at the same power. See [catalog maintenance](docs/laptop-catalog.md) for the online provider and offline catalog details.
+
 ## Search and interface
+
+Select **Discover games** on the Games page to find local catalog titles that match the hardware selected in **My PC**. Choose minimum or recommended requirements, optionally narrow by title, and set a resolution, preset, and FPS floor. Partial requirements are labeled. The FPS filter uses local reference estimates and skips titles without an estimate. Select **Check more games** to continue through the catalog.
 
 Press **/** to focus search, type a title, then use **↑ / ↓** and **Enter** to open a suggestion. **Escape** closes the suggestions. Pasting a Steam store link displays a detected-link badge and changes the action to **Check this game**.
 
@@ -87,9 +107,9 @@ The dark interface includes artwork-backed game pages, hover lighting on game ca
 
 In this example, Cyberpunk 2077 meets all minimum requirements on a Ryzen 5 5600 and GeForce GTX 1660 SUPER. Both the CPU and GPU fall below the recommended tier.
 
-![Cyberpunk 2077 result showing all seven minimum checks passing and two recommended checks falling short](docs/screenshots/game-results.png)
+![Earlier Cyberpunk 2077 results screen showing the Ryzen 5 5600 and GTX 1660 SUPER comparison](docs/screenshots/game-results.png)
 
-**Requirements** compares your PC with the game's minimum and recommended specs. Depending on what the source lists, checks can include the CPU, GPU, RAM, video memory, Windows version, DirectX support, and free space or drive type. Storage checks use the install drive you selected.
+**Requirements** compares your PC with the game's minimum and recommended specs for CPU, GPU, RAM, OS, and storage. GPU checks include listed video memory, and storage checks use the install drive you selected. Graphics APIs and additional notes are outside the compatibility verdict.
 
 - **Meets** means your hardware passed that check. **Below** points to a requirement your hardware falls short of.
 - **Matches available requirements** means all listed checks passed for a game with partial catalog data.
@@ -99,7 +119,7 @@ In this example, Cyberpunk 2077 meets all minimum requirements on a Ryzen 5 5600
 
 ![Cyberpunk 2077 at 1080p with estimated FPS for Low, Medium, High, and Ultra and a 60 FPS reference marker](docs/screenshots/expected-fps.png)
 
-The on-screen guide marks 60 FPS or higher as **smooth**, 30–59 FPS as **playable**, and under 30 FPS as **choppy**. **Best smooth preset** highlights the highest preset with at least 60 FPS at the selected resolution, using the lower end when a result is a range. Actual FPS can vary with game settings and system conditions.
+The on-screen guide marks 60 FPS or higher as **smooth**, 30–59 FPS as **playable**, and under 30 FPS as **choppy**. **Target FPS** defaults to 60 and accepts any whole number from 1 to 500. The graph marker and preset recommendation follow that target at the selected resolution, using the lower end of FPS ranges. The browser remembers the target across games. Actual FPS can vary with game settings and system conditions.
 
 ## Offline mode and local data
 

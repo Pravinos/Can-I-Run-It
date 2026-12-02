@@ -20,6 +20,11 @@ CPU_SPECS = re.compile(
     re.I,
 )
 GPU_MEMORY = re.compile(r"\d+(?:\.\d+)?\s*(?:Gi?B|Mi?B)\s*(?:of\s+)?(?:dedicated\s+)?(?:VRAM|video memory)", re.I)
+CPU_FEATURE = r"(?:AVX(?:2|[- ]?512)?|SSE(?:\s*\d(?:[ .]\d)?)?)"
+GPU_FEATURE = (
+    r"(?:(?:DirectX|DX|Vulkan|OpenGL|Shader Model|feature level)"
+    r"(?:\s*\d[\d._]*[a-z]?)?\+?(?:\s+feature level\s+\d[\d._]*)?|ray tracing)"
+)
 
 
 class RequirementText(HTMLParser):
@@ -309,37 +314,26 @@ def _cpu_specs(requirement, profile):
     return _all_required(checks), ". ".join(details) + "."
 
 
-def _directx_version(requirement, prefix=r"(?:(?:version|directx)\s+)?"):
-    match = re.fullmatch(prefix + r"(10|11|12)(?:\.0)?\s*\+?(?:\s+support)?", requirement, re.I)
-    if match:
-        return match[1]
-    match = re.fullmatch(prefix + r"(11|12)(?:\.0)?\s+feature level 11_0", requirement, re.I)
-    return match[1] if match else None
-
-
-def _directx_support(gpu, version):
-    detected = gpu.get(f"dx{version}")
-    if detected is None and version == "10" and gpu.get("dx11") is True:
-        return True
-    return detected
+def _without_feature(requirement, feature):
+    separator = r"(?:[/,;&|]|\b(?:and|or|with)\b)"
+    feature_clause = (
+        rf"(?:\s*{separator}\s*)?\s*\(?\s*"
+        rf"(?:\b(?:requires?|supports?|support for)\s+)?\b{feature}(?!\w)"
+        r"(?:\s+(?:support|supported|required|compatible))?"
+        r"(?:\s+(?:graphics card|GPU|CPU|processor)\b)?\s*\)?"
+    )
+    remaining = re.sub(feature_clause, " ", requirement, flags=re.I)
+    remaining = re.sub(rf"^(?:\s*{separator})+|(?:{separator}\s*)+$", "", remaining, flags=re.I)
+    return remaining.strip()
 
 
 def _gpu_specs(requirement, gpu):
-    checks = {}
-    for clause in re.split(r"\s*(?:/|,|&)\s*|\s+and\s+", requirement.strip(), flags=re.I):
-        if GPU_MEMORY.fullmatch(clause) and "vram" not in checks:
-            required, actual = size(clause), gpu.get("vram")
-            state = actual >= required or same_vram(actual, required) if actual is not None else None
-            detail = f"{quantity(actual)} dedicated VRAM detected" if actual is not None else "Dedicated VRAM unavailable"
-            checks["vram"] = state, detail
-        elif (version := _directx_version(clause, prefix=r"directx\s+")) and "directx" not in checks:
-            state = _directx_support(gpu, version)
-            detail = {True: "supported", False: "unsupported", None: "support unverified"}[state]
-            checks["directx"] = state, f"DirectX {version} {detail}"
-        else:
-            return None
-    states, details = zip(*checks.values())
-    return _all_required(states), ". ".join(details) + "."
+    if not GPU_MEMORY.fullmatch(requirement):
+        return None
+    required, actual = size(requirement), gpu.get("vram")
+    state = actual >= required or same_vram(actual, required) if actual is not None else None
+    detail = f"{quantity(actual)} dedicated VRAM available" if actual is not None else "Dedicated VRAM unavailable"
+    return state, detail + "."
 
 
 def _os(requirement, profile):
@@ -389,7 +383,6 @@ def _row(key, required, current, state, approximate=None, reason=None):
 
 def evaluate(tier, profile, rankings, partial=False):
     fields = dict(tier["fields"])
-    unresolved = []
     for line in tier["text"].splitlines():
         if line.partition(":")[0].strip().casefold() in LABELS:
             continue
@@ -402,22 +395,25 @@ def evaluate(tier, profile, rankings, partial=False):
         if component:
             if component not in fields or (size(line) or 0) > (size(fields[component]) or 0):
                 fields[component] = line
-        elif re.search(r"\b(?:requires?|required)\b", line, re.I) and not re.search(
-                r"64.bit processor and operating system", line, re.I):
-            unresolved.append(line)
+    for key, feature in (("cpu", CPU_FEATURE), ("gpu", GPU_FEATURE)):
+        if key in fields:
+            fields[key] = _without_feature(fields[key], feature)
     gpu, drive = profile.get("gpu") or {}, profile.get("drive") or {}
-    graphics = fields.get("gpu", "")
-    gpu_specs = _gpu_specs(graphics, gpu) if graphics else None
-    rows = [_row("notes", line, None, None, reason="This requirement could not be verified.") for line in unresolved]
-    for key in ("cpu", "gpu", "ram", "os", "storage", "directx", "sse42", "tpm2"):
+    needs_64_bit = re.search(r"^requires a 64.bit processor and operating system[.!]?$", tier["text"], re.I | re.M)
+    rows = []
+    for key in ("cpu", "gpu", "ram", "os", "storage"):
         requirement = fields.get(key)
         explicit_vram = fields.get("vram") if key == "gpu" else None
         if not requirement and not explicit_vram:
+            if key == "os" and needs_64_bit:
+                architecture = slug(profile.get("arch"))
+                state = True if architecture in {"64 bit", "amd64", "x64", "x86 64"} else (False if architecture in {"32 bit", "x86"} else None)
+                rows.append(_row("os", "64-bit processor and operating system", profile.get("arch"), state))
             continue
         if key in {"cpu", "gpu"}:
             name = profile.get("cpu") if key == "cpu" else gpu.get("name")
             reason = None
-            specs = _cpu_specs(requirement, profile) if key == "cpu" else gpu_specs
+            specs = _cpu_specs(requirement, profile) if key == "cpu" else _gpu_specs(requirement or "", gpu)
             if specs is not None:
                 result, reason = specs
                 approximate = None
@@ -449,48 +445,17 @@ def evaluate(tier, profile, rankings, partial=False):
             state = actual >= required if actual is not None and required is not None else None
             rows.append(_row(key, requirement, quantity(actual), state))
         elif key == "os":
-            if re.search(r"64.bit processor and operating system", tier["text"], re.I) and "64" not in requirement:
+            if needs_64_bit and "64" not in requirement:
                 requirement += " (64-bit)"
             rows.append(_row(key, requirement, profile.get("os"), _os(requirement, profile)))
         elif key == "storage":
             row = _row(key, requirement, " · ".join(filter(None, [drive.get("id"), quantity(drive.get("free")), drive.get("media")])), _storage(requirement, drive))
             row["space"] = {"needed": size(requirement), "free": drive.get("free")}
             rows.append(row)
-        elif key == "directx":
-            version = _directx_version(requirement.strip())
-            state = _directx_support(gpu, version) if version else None
-            value = f"DirectX {version} capable" if state else ("Unsupported" if state is False else None)
-            rows.append(_row(key, requirement, value, state))
-        elif key == "sse42":
-            state = profile.get("sse42")
-            rows.append(_row(key, requirement, "SSE 4.2" if state else ("Unsupported" if state is False else None), state))
-        elif key == "tpm2":
-            if re.search(r"\bWindows\s+10\b", profile.get("os") or "", re.I):
-                continue
-            state = profile.get("tpm2")
-            rows.append(_row(key, requirement, "TPM 2.0" if state else ("TPM 2.0 unavailable" if state is False else None), state))
-    notes = fields.get("notes", "")
-    if re.search(r"\b(?:SSD|solid.state drive)\b\s*(?:is\s+)?required\b|\brequires?\s+(?:an?\s+)?SSD\b", notes, re.I):
-        rows.append(_row("notes", "SSD required", drive.get("media"), {"SSD": True, "HDD": False}.get(drive.get("media"))))
-    cpu_features = " ".join([fields.get("cpu", ""), notes])
-    for feature, pattern, label in (("avx2", r"\bAVX2\b", "AVX2"), ("avx", r"\bAVX\b", "AVX"),
-                                    ("sse42", r"\bSSE\s*4[ .]2\b", "SSE 4.2")):
-        if re.search(pattern, cpu_features, re.I) and feature not in fields:
-            state = profile.get(feature)
-            rows.append(_row("notes", label + " support", label if state else None, state,
-                             reason="CPU instruction support must be verified independently of model performance."))
-    mandatory = re.search(r"\b(?:feature level|shader model|vulkan|ray tracing|opengl)\b", notes, re.I)
-    extra = gpu_specs is None and re.search(r"\b(?:feature level|shader model|vulkan|ray tracing|opengl)\b", graphics, re.I)
-    if mandatory or extra:
-        rows.append(_row("notes", notes if mandatory else graphics, None, None))
-    elif not fields.get("os") and re.search(r"requires a 64.bit processor and operating system", tier["text"], re.I):
-        architecture = slug(profile.get("arch"))
-        state = True if architecture in {"64 bit", "amd64", "x64", "x86 64"} else (False if architecture in {"32 bit", "x86"} else None)
-        rows.append(_row("os", "64-bit processor and operating system", profile.get("arch"), state))
-    if not rows:
-        return {"status": "missing" if not tier["text"] else "unknown", "rows": [], "target": None}
     statuses = {row["status"] for row in rows}
     status = "fail" if "fail" in statuses else ("unknown" if "unknown" in statuses or partial else "pass")
+    if not rows:
+        status = "missing"
     targets = []
     for line in tier["text"].splitlines():
         if re.search(r"\b(?:[1-9]\d{1,2}\s*fps|\d{3,4}p|(?:graphics )?preset:)\b", line, re.I):

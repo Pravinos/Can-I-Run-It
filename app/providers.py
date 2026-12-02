@@ -378,6 +378,10 @@ class Providers:
         if not row:
             raise ProviderError("This title is unavailable in the offline catalog.")
         _, updated = self.storage.get("data", "catalog")
+        return self.catalog_game(key, row, updated)
+
+    @staticmethod
+    def catalog_game(key, row, updated=None):
         publisher = publisher_requirements().get(row["name"]) if not key.isdigit() else None
         if publisher:
             tiers = {name: {**tier, "fields": dict(tier["fields"])} for name, tier in publisher["tiers"].items()}

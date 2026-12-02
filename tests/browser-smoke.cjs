@@ -79,7 +79,7 @@ const {chromium} = require('playwright');
       await libraryPending;
       await route.continue();
     });
-    await page.getByRole('link', {name: 'My Library'}).click();
+    await page.getByRole('link', {name: 'My Library', exact: true}).click();
     const librarySkeleton = page.locator('#library-skeleton');
     await librarySkeleton.waitFor();
     const shimmer = await librarySkeleton.locator('.release-art').first()
@@ -153,7 +153,8 @@ const {chromium} = require('playwright');
 
     await page.setViewportSize({width: 390, height: 844});
     const currentVerdict = page.waitForResponse((response) => response.url().endsWith('/api/verdicts') && response.ok());
-    await page.getByRole('link', {name: 'My Library'}).click();
+    await page.getByRole('link', {name: 'My Library', exact: true}).click();
+    await savedCard.scrollIntoViewIfNeeded();
     const {results} = await (await currentVerdict).json();
     const {status, unknownReason} = results.find(({appId}) => appId === '1091500');
     const badge = savedCard.locator('.tile-verdict');
@@ -194,6 +195,7 @@ const {chromium} = require('playwright');
     await page.getByRole('link', {name: 'Blender Open Data', exact: true}).waitFor();
     await page.emulateMedia({reducedMotion: 'reduce'});
     await page.getByRole('link', {name: 'Games', exact: true}).click();
+    await page.locator('#recent-games .tile-card').first().scrollIntoViewIfNeeded();
     await page.locator('#recent-games .tile-verdict').first().waitFor();
     const bounds = await page.evaluate(() => ({
       width: document.documentElement.scrollWidth, viewport: innerWidth,

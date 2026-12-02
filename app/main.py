@@ -4,6 +4,7 @@ import json
 import os
 import re
 import time
+import uuid
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,8 +21,11 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .compatibility import evaluate, quantity, size
 from .hardware import scan, selected_profile
+from .laptops import LaptopProfileRequest, catalog as laptop_catalog, laptop_snapshot, search_laptops
+from .laptop_catalog import LaptopCatalogError, OnlineLaptopCatalog
 from .offline_data import cpu_rendering_scores
-from .providers import ProviderError, Providers, benchmark_payload, steam_id
+from .providers import PRESETS, ProviderError, Providers, benchmark_payload, csv_fps, steam_id
+from .steam_library import installed_apps
 from .storage import Storage
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -81,6 +85,7 @@ class HardwareSettings(BaseModel):
     gpu_id: str | None = Field(None, max_length=256)
     drive_id: str | None = Field(None, max_length=10)
     cpu_override: str = Field("", max_length=160)
+    ram_override_gb: float | None = Field(None, gt=0, le=4096, allow_inf_nan=False)
     gpu_override: str = Field("", max_length=160)
     gpu_vram_gb: float | None = Field(None, ge=0, le=512, allow_inf_nan=False)
     gpu_directx: Literal["unknown", "10", "11", "12"] = "unknown"
@@ -97,6 +102,19 @@ class Suggestion(BaseModel):
     tier: Literal["minimum", "recommended"]
     component: Literal["ram", "storage"]
     quote: str
+
+
+class ProfileName(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=80)
+
+
+class ProfileComparison(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    baseline: str = Field(max_length=36)
+    candidate: str = Field(max_length=36)
+    appIds: list[str] = Field(min_length=1, max_length=20)
+    resolution: Literal["1080p", "1440p", "4K"] = "1080p"
 
 
 class FpsRange(BaseModel):
@@ -185,12 +203,19 @@ class VerdictBatch(BaseModel):
     appIds: list[str] = Field(min_length=1, max_length=20)
 
 
+class SteamImport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    appIds: list[str] = Field(min_length=1, max_length=1000)
+
+
 def verdict_status(tiers):
     minimum, recommended = (tiers[name]["status"] for name in ("minimum", "recommended"))
     if minimum == "fail":
         return "below"
-    if minimum == "pass":
-        return "runs" if recommended == "pass" else "playable"
+    if minimum == recommended == "pass":
+        return "runs"
+    if "pass" in (minimum, recommended):
+        return "playable"
     return "unknown"
 
 
@@ -204,7 +229,7 @@ def headline_fps(rows):
                 max(candidates, key=lambda pair: pair[0], default=(None, None))[1])
 
 
-def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offline=False):
+def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offline=False, steam_scanner=installed_apps):
     default_data = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "CanIRunIt"
     data_path = db_path or Path(os.environ.get("CANIRUNIT_DATA_DIR", default_data)) / "app.sqlite3"
     storage = Storage(data_path)
@@ -233,6 +258,7 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, transport=active_transport,
                                      headers={"User-Agent": "CanIRunIt-Local/1.0"}) as client:
             app.state.providers = Providers(storage, client, snapshot)
+            app.state.laptop_catalog = OnlineLaptopCatalog(storage, client, offline)
             yield
 
     app = FastAPI(title="Can I Run It?", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -260,6 +286,7 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
 
     @app.get("/")
     @app.get("/library")
+    @app.get("/discover")
     @app.get("/my-pc")
     @app.get("/settings")
     @app.get("/games/{key}")
@@ -278,6 +305,18 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
     def hardware_settings():
         return storage.get("hardware", "settings")[0] or {}
 
+    def active_laptop():
+        active = storage.get("hardware", "active_laptop")[0]
+        if active:
+            value, _ = storage.get("profiles", active["id"])
+            if value and value.get("kind") == "laptop":
+                return {"id": active["id"], **value}
+        return None
+
+    def evaluation_profile(saved):
+        active = active_laptop()
+        return active["profile"] if active else selected_profile(saved, hardware_settings(), refresh_space=True)
+
     async def inventory(force=False):
         nonlocal saved_inventory, scanned_at
         async with scanner_lock:
@@ -290,7 +329,13 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         saved = await inventory(force)
         settings = hardware_settings()
         return {"inventory": saved, "settings": settings, "scannedAt": scanned_at,
-                "profile": selected_profile(saved, settings, refresh_space=True)}
+                "profile": evaluation_profile(saved),
+                "active_laptop": {"id": active["id"], "name": active["name"]} if (active := active_laptop()) else None}
+
+    @app.delete("/api/pc/laptop")
+    async def use_detected_pc():
+        storage.put("hardware", "active_laptop", None)
+        return await hardware_response()
 
     @app.get("/api/pc")
     async def pc():
@@ -308,11 +353,111 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         if settings.drive_id and settings.drive_id not in {item["id"] for item in saved["drives"]}:
             raise HTTPException(422, "Choose a detected drive.")
         storage.put("hardware", "settings", settings.model_dump())
+        storage.put("hardware", "active_laptop", None)
         return await hardware_response()
 
     @app.get("/api/games")
     def search(q: str = Query("", max_length=400)):
         return storage.search(q) if q.strip() else []
+
+    @app.get("/api/profiles")
+    def profiles():
+        return {"profiles": storage.profiles()}
+
+    @app.get("/api/laptops")
+    async def laptops(request: Request, q: str = Query("", max_length=120), source: Literal["bundled", "online"] = "bundled"):
+        if source == "bundled":
+            return {**search_laptops(q), "source": "bundled"}
+        try:
+            return await request.app.state.laptop_catalog.search(q)
+        except LaptopCatalogError as error:
+            raise HTTPException(503, str(error)) from error
+
+    @app.get("/api/laptops/{key}")
+    async def laptop_details(request: Request, key: str):
+        try:
+            return await request.app.state.laptop_catalog.details(key)
+        except LaptopCatalogError as error:
+            raise HTTPException(503, str(error)) from error
+
+    @app.post("/api/profiles/laptop", status_code=201)
+    def create_laptop_profile(body: LaptopProfileRequest):
+        item = next((item for item in laptop_catalog()["configurations"] if item["id"] == body.configuration_id), None)
+        if item is None and re.fullmatch(r"nbc-\d{1,10}", body.configuration_id):
+            item, _ = storage.get("laptop-details", body.configuration_id)
+        if item is None:
+            raise HTTPException(404, "This laptop configuration is unavailable. Search again.")
+        value = laptop_snapshot(item, body)
+        key = str(uuid.uuid4())
+        saved_at = storage.put("profiles", key, value)
+        return {"id": key, **value, "saved_at": saved_at}
+
+    @app.post("/api/profiles", status_code=201)
+    async def save_profile(body: ProfileName):
+        data = await hardware_response()
+        key = str(uuid.uuid4())
+        value = {"name": body.name, "profile": data["profile"], "settings": data["settings"]}
+        if active := active_laptop():
+            value.update(kind="laptop", laptop=active["laptop"], settings={})
+        saved_at = storage.put("profiles", key, value)
+        return {"id": key, **value, "saved_at": saved_at}
+
+    def saved_profile(key):
+        value, timestamp = storage.get("profiles", key)
+        if value is None:
+            raise HTTPException(404, "Saved PC profile not found.")
+        return {"id": key, **value, "saved_at": timestamp}
+
+    @app.patch("/api/profiles/{key}")
+    def rename_profile(key: str, body: ProfileName):
+        value = saved_profile(key)
+        # Renaming must preserve the snapshot date.
+        with storage.connect() as db:
+            payload = {name: item for name, item in value.items() if name not in {"id", "saved_at"}}
+            payload["name"] = body.name
+            db.execute("UPDATE records SET value=? WHERE namespace='profiles' AND key=?", (json.dumps(payload), key))
+        return {**value, "name": body.name}
+
+    @app.delete("/api/profiles/{key}")
+    def delete_profile(key: str):
+        storage.remove_profile(key)
+        return {"deleted": True}
+
+    @app.post("/api/profiles/{key}/restore")
+    async def restore_profile(key: str):
+        value = saved_profile(key)
+        if value.get("kind") == "laptop":
+            storage.put("hardware", "active_laptop", {"id": key})
+            return await hardware_response()
+        return await save_pc(HardwareSettings.model_validate(value["settings"]))
+
+    @app.post("/api/comparison")
+    async def compare_profiles(request: Request, body: ProfileComparison):
+        baseline, candidate = saved_profile(body.baseline), saved_profile(body.candidate)
+        provider = request.app.state.providers
+        semaphore = asyncio.Semaphore(4)
+
+        async def compare_game(key):
+            async with semaphore:
+                try:
+                    game = await game_data(request, key)
+                except HTTPException as error:
+                    if error.status_code == 404:
+                        return {"id": key, "error": "Game data unavailable."}
+                    raise
+
+                async def build_result(snapshot):
+                    profile = snapshot["profile"]
+                    result = await cached_result(provider, game, profile, profile_hash(profile))
+                    if body.resolution != "1080p":
+                        result = {**result, "fpsRows": await provider.fps(game, profile, body.resolution)}
+                    return {"tiers": result["tiers"], "fpsRows": result["fpsRows"]}
+
+                before, after = await asyncio.gather(build_result(baseline), build_result(candidate))
+                return {"id": key, "name": game["name"], "partial": game["partial"], "baseline": before, "candidate": after}
+
+        return {"baseline": baseline, "candidate": candidate, "resolution": body.resolution,
+                "games": await asyncio.gather(*(compare_game(key) for key in dict.fromkeys(body.appIds)))}
 
     @app.get("/api/games/popular")
     async def popular(request: Request):
@@ -352,6 +497,56 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
     def library_games():
         return {"games": storage.library_games()}
 
+    @app.get("/api/steam-installed")
+    def steam_installed():
+        saved = {game["id"] for game in storage.library_games()}
+        return {"games": [{**game, "saved": game["id"] in saved} for game in steam_scanner()]}
+
+    @app.post("/api/steam-installed/import")
+    def import_steam(body: SteamImport):
+        requested = set(body.appIds)
+        selected = [game for game in steam_scanner() if game["id"] in requested]
+        if {game["id"] for game in selected} != requested:
+            raise HTTPException(422, "Some selected apps are no longer installed. Scan again.")
+        games = []
+        for game in selected:
+            row = storage.game(game["id"])
+            if row and row.get("release_year", "").isdigit():
+                game = {**game, "year": int(row["release_year"])}
+            games.append(game)
+        return {"added": storage.add_library_games(games)}
+
+    @app.get("/api/discover")
+    async def discover(request: Request, q: str = Query("", max_length=120),
+                       tier: Literal["minimum", "recommended"] = "minimum",
+                       resolution: Literal["1080p", "1440p", "4K"] = "1080p",
+                       preset: Literal["Low", "Medium", "High", "Ultra"] = "High",
+                       target: int = Query(0, ge=0, le=500), offset: int = Query(0, ge=0)):
+        profile = evaluation_profile(await inventory())
+        provider = request.app.state.providers
+
+        def find_matches():
+            rankings = provider.rankings()
+            candidates = storage.discovery_candidates(q.strip(), offset, 121)
+            results = []
+            examined = 0
+            for key, name, year, row in candidates[:120]:
+                examined += 1
+                game = provider.catalog_game(key, row)
+                check = evaluate(game["tiers"][tier], profile, rankings, game["partial"])
+                if check["status"] != "pass" and not (game["partial"] and check["rows"] and
+                                                       all(item["status"] == "pass" for item in check["rows"])):
+                    continue
+                fps = csv_fps(row, profile.get("gpu") or {}, resolution, preset)
+                if target and (not fps or (fps["range"][0] if fps.get("range") else fps["fps"]) < target):
+                    continue
+                results.append({"id": key, "name": name, "year": year, "partial": game["partial"], "fps": fps})
+                if len(results) == 12:
+                    break
+            return {"games": results, "scanned": examined, "next": offset + examined if len(candidates) > examined else None}
+
+        return await asyncio.to_thread(find_matches)
+
     @app.get("/api/library/{key}")
     def library_membership(key: str):
         validate_game_key(key)
@@ -372,7 +567,7 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
 
     async def game_and_profile(request, key):
         game, saved = await asyncio.gather(game_data(request, key), inventory())
-        return game, selected_profile(saved, hardware_settings(), refresh_space=True)
+        return game, evaluation_profile(saved)
 
     @app.get("/api/games/{key}/compatibility")
     async def compare(request: Request, key: str):
@@ -435,15 +630,16 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         result = await cached_result(request.app.state.providers, game, profile, profile_hash(profile))
         return {**result, "game": {name: value for name, value in game.items() if name != "row"}, "profile": profile}
 
-    @app.post("/api/verdicts")
-    async def verdicts(request: Request, batch: VerdictBatch):
+    async def batch_verdicts(request, batch, include_metrics=False):
         saved = await inventory()
-        profile = selected_profile(saved, hardware_settings(), refresh_space=True)
+        profile = evaluation_profile(saved)
         fingerprint = profile_hash(profile)
         concurrency = asyncio.Semaphore(4)
 
         async def tile(key):
             entry = {"appId": key, "status": "unknown", "fps": None, "fpsSource": None, "preset": None, "resolution": "1080p"}
+            if include_metrics:
+                entry.update(space="unknown", peakFps=None)
             async with concurrency:
                 try:
                     game = await game_data(request, key)
@@ -458,10 +654,25 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
             if headline:
                 entry.update(fps=headline.get("range") or headline.get("fps"), fpsSource=headline["status"],
                              preset=headline["preset"].lower())
+            if include_metrics:
+                space = next((row["space"] for row in result["tiers"]["minimum"]["rows"] if row["key"] == "storage"), {})
+                if space.get("needed") is not None and space.get("free") is not None:
+                    entry["space"] = "fits" if space["free"] >= space["needed"] else "short"
+                values = [row["range"][0] if row.get("range") else row["fps"] for row in result["fpsRows"]
+                          if row["status"] in {"measured", "estimated"} and isinstance(row.get("fps"), (int, float))]
+                entry["peakFps"] = max(values, default=None)
             return entry
 
         results = await asyncio.gather(*(tile(key) for key in dict.fromkeys(batch.appIds)))
         return {"profileHash": fingerprint, "results": results}
+
+    @app.post("/api/library/metrics")
+    async def library_metrics(request: Request, batch: VerdictBatch):
+        return await batch_verdicts(request, batch, include_metrics=True)
+
+    @app.post("/api/verdicts")
+    async def verdicts(request: Request, batch: VerdictBatch):
+        return await batch_verdicts(request, batch)
 
     @app.get("/api/games/{key}/fps")
     async def fps(request: Request, key: str, resolution: Literal["1080p", "1440p", "4K"] = "1080p"):
@@ -502,12 +713,13 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
                      "partial_requirements": game["partial"]},
             "pc": {"cpu": profile.get("cpu"), "gpu": gpu.get("name"),
                    "dedicated_vram": quantity(gpu.get("vram")), "ram": quantity(profile.get("ram")),
+                   "gpu_power_limit_w": gpu.get("tgp_w"),
                    "os": profile.get("os"), "storage_type": drive.get("media")},
             "tiers": {
                 name: {
                     "verdict": VERDICTS.get(tier["status"], "Requirements unavailable"),
-                    "requirements": {key: value for key, value in game["tiers"][name]["fields"].items()
-                                     if not FRAME_RATE_TEXT.search(value)},
+                    "requirements": {row["key"]: row["requirement"] for row in tier["rows"]
+                                     if not FRAME_RATE_TEXT.search(row["requirement"])},
                     "steam_requirement_candidates": [
                         {"component": component, "quote": quote}
                         for component, quote in sorted(requirement_candidates(game["tiers"][name]))

@@ -1,4 +1,5 @@
 {% macro icon(name) %}<svg class="icon" aria-hidden="true" focusable="false"><use href="/static/icons.svg#{{ name }}"></use></svg>{% endmacro %}
+{% macro select_field(label) %}<label><span>{{ label }}</span><span class="select-field">{{ caller() }}{{ icon('chevron') }}</span></label>{% endmacro %}
 {% macro skeleton(width='', kind='') %}<span class="skeleton{% if width %} skeleton-{{ width }}{% endif %}{% if kind %} {{ kind }}{% endif %}"></span>{% endmacro %}
 {% macro game_grid_skeleton(id, artwork=false) %}
   <ul class="game-card-grid" id="{{ id }}" aria-hidden="true">
@@ -29,7 +30,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>{{ 'My Library · ' if page == '/library' else 'My PC · ' if page == '/my-pc' else 'Settings · ' if page == '/settings' else '' }}Can I Run It?</title>
+  <title>{{ 'My Library · ' if page == '/library' else 'Discover · ' if page == '/discover' else 'My PC · ' if page == '/my-pc' else 'Settings · ' if page == '/settings' else '' }}Can I Run It?</title>
   <link rel="preload" href="/static/fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/fonts/space-mono.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/styles.css?v={{ ui_revision }}">
@@ -44,7 +45,7 @@
       <a class="brand" href="/" aria-label="Can I Run It? Home"><span class="brand-icon">{{ icon('bolt') }}</span>Can I Run It?</a>
       <nav aria-label="Main navigation">
         <span class="nav-pill" aria-hidden="true"></span>
-        <a href="/" {% if page == '/' %}aria-current="page"{% elif game_key %}aria-current="location"{% endif %}>Games</a>
+        <a href="/" {% if page == '/' %}aria-current="page"{% elif game_key or page == '/discover' %}aria-current="location"{% endif %}>Games</a>
         <a href="/library" {% if page == '/library' %}aria-current="page"{% endif %}>My Library</a>
         <a href="/my-pc" {% if page == '/my-pc' %}aria-current="page"{% endif %}>My PC</a>
         <a href="/settings" {% if page == '/settings' %}aria-current="page"{% endif %}>Settings</a>
@@ -95,6 +96,10 @@
         </div>
         <a href="/my-pc" class="button secondary">View hardware {{ icon('right') }}</a>
       </section>
+      <section class="panel section-card discovery-callout" aria-labelledby="discovery-callout-heading">
+        <div><h2 id="discovery-callout-heading">What can I play?</h2><p>Find games that match your PC and frame-rate goals.</p></div>
+        <a class="button secondary" href="/discover">Discover games {{ icon('right') }}</a>
+      </section>
       <section id="recent-games-section" aria-labelledby="recent-games-heading" hidden>
         <div class="recent-heading">
           <h2 id="recent-games-heading">Recent searches</h2>
@@ -117,9 +122,41 @@
         {{ game_grid_skeleton('popular-games-skeleton') }}
         <ol class="game-card-grid" id="popular-games" hidden></ol>
       </section>
+    {% elif page == '/discover' %}
+      <div class="page-heading"><div><a href="/">All games</a><h1>What can I play?</h1><p>Browse the local catalog using the hardware selected in <a href="/my-pc">My PC</a>.</p></div></div>
+      <section class="panel section-card feature-panel" aria-label="Discovery filters">
+        <form id="discover-form">
+          <div class="form-grid">
+            <label><span>Game title (optional)</span><input name="q" type="search" maxlength="120" placeholder="Any title"></label>
+            {% call select_field('Requirements') %}<select name="tier"><option value="minimum">Minimum</option><option value="recommended">Recommended</option></select>{% endcall %}
+            {% call select_field('Resolution') %}<select name="resolution"><option>1080p</option><option>1440p</option><option>4K</option></select>{% endcall %}
+            {% call select_field('Graphics preset') %}<select name="preset"><option>Low</option><option>Medium</option><option selected>High</option><option>Ultra</option></select>{% endcall %}
+            <label><span>Minimum estimated FPS</span><input name="target" type="number" min="0" max="500" placeholder="Any FPS"></label>
+          </div>
+          <p>FPS filters use local reference estimates and exclude games with no estimate. Partial requirements are labeled.</p>
+          <div class="actions"><button class="primary" type="submit">Find games</button></div>
+        </form>
+      </section>
+      <section aria-labelledby="discover-results-heading">
+        <h2 id="discover-results-heading">Matching games</h2>
+        <p id="discover-status" role="status">Choose your filters and select Find games.</p>
+        <ul class="game-card-grid" id="discover-games" hidden></ul>
+        <div class="actions"><button id="discover-more" class="secondary" type="button" hidden>Check more games</button></div>
+      </section>
     {% elif page == '/library' %}
-      <section aria-labelledby="library-heading">
+      <section class="library-overview" aria-labelledby="library-heading">
         <div class="page-heading"><div><h1 id="library-heading">My Library</h1><p>Compatibility and expected FPS at 1080p for your saved games.</p></div></div>
+        <fieldset class="panel section-card feature-panel library-filters" id="library-filters" hidden>
+          <legend class="visually-hidden">Filter and sort saved games</legend>
+          <div class="form-grid">
+            {% call select_field('Compatibility') %}<select id="library-compatibility"><option value="">All verdicts</option><option value="runs">Meets recommended</option><option value="playable">Playable</option><option value="below">Below minimum</option><option value="unknown">Unverified or unavailable</option></select>{% endcall %}
+            {% call select_field('Free disk space') %}<select id="library-space"><option value="">Any space</option><option value="fits">Enough space</option><option value="short">Needs space</option><option value="unknown">Space unknown</option></select>{% endcall %}
+            <label><span>Minimum 1080p FPS</span><input id="library-fps" type="number" min="1" max="500" placeholder="Any FPS" aria-describedby="library-fps-help"></label>
+            {% call select_field('Sort by') %}<select id="library-sort"><option value="recent">Recently saved</option><option value="name">Title A–Z</option><option value="fps">Highest 1080p FPS</option></select>{% endcall %}
+          </div>
+          <p id="library-fps-help">FPS filtering and sorting use the fastest available preset at 1080p.</p>
+          <div class="feature-toolbar"><p id="library-filter-status" role="status"></p><button id="library-clear" class="secondary" type="button">Clear filters</button></div>
+        </fieldset>
         <p id="library-status" class="status-message visually-hidden" role="status">Loading your library…</p>
         {{ game_grid_skeleton('library-skeleton', true) }}
         <button id="library-retry" class="secondary" type="button" hidden>Try again</button>
@@ -130,6 +167,36 @@
           <a href="/" class="button primary">Browse games {{ icon('right') }}</a>
         </div>
         <ul class="game-card-grid" id="library-games" hidden></ul>
+      </section>
+      <section class="panel section-card feature-panel" aria-labelledby="steam-import-heading">
+        <header class="feature-header">
+          <div><h2 id="steam-import-heading">Import installed Steam apps</h2><p>Choose games and apps installed through Steam on this PC.</p></div>
+          <button id="steam-scan" class="secondary" type="button">{{ icon('refresh') }} Scan Steam libraries</button>
+        </header>
+        <p id="steam-import-status" class="feature-status" role="status"></p>
+        <ul id="steam-scan-preview" class="steam-rows" aria-hidden="true" hidden>
+          {% for width in ['long', 'medium', 'medium', 'long'] %}<li>{{ skeleton(kind='skeleton-icon') }}{{ skeleton(width) }}</li>{% endfor %}
+        </ul>
+        <form id="steam-import-form" hidden>
+          <div class="feature-toolbar steam-selection"><button id="steam-toggle" class="secondary" type="button">Select all</button><button class="primary" type="submit" disabled>Add selected to library</button></div>
+          <ul id="steam-installed-list" class="steam-rows" aria-label="Installed Steam apps"></ul>
+        </form>
+      </section>
+      <section class="panel section-card feature-panel" aria-labelledby="comparison-heading">
+        <header class="feature-header">
+          <div><h2 id="comparison-heading">Compare PC profiles</h2><p>Compare compatibility and FPS across your saved games.</p></div>
+          <a class="button secondary" href="/my-pc#saved-profiles-heading">Manage profiles {{ icon('right') }}</a>
+        </header>
+        <form id="comparison-form" hidden>
+          <div class="form-grid">
+            {% call select_field('Baseline') %}<select id="comparison-baseline" required></select>{% endcall %}
+            {% call select_field('Candidate') %}<select id="comparison-candidate" required></select>{% endcall %}
+            {% call select_field('Resolution') %}<select id="comparison-resolution"><option>1080p</option><option>1440p</option><option>4K</option></select>{% endcall %}
+          </div>
+          <div class="feature-toolbar"><button type="submit" class="primary" disabled>Compare library</button></div>
+        </form>
+        <p id="comparison-status" class="feature-status" role="status">Loading profiles…</p>
+        <div id="comparison-results"></div>
       </section>
     {% elif page == '/my-pc' %}
       <section class="panel pc-overview" aria-labelledby="pc-heading">
@@ -151,6 +218,9 @@
             {% endfor %}
           </div>
           <dl id="active-profile" class="profile-grid" hidden></dl>
+          <div id="laptop-active" class="laptop-active" hidden>
+            <p id="laptop-active-label"></p><button id="use-detected-pc" type="button" class="secondary">Use this PC</button>
+          </div>
           <p id="profile-unavailable" hidden>Game check settings are unavailable.</p>
         </section>
       </section>
@@ -195,18 +265,60 @@
           </section>
           <section class="panel section-card" aria-labelledby="override-heading">
             <h2 id="override-heading">Evaluation &amp; overrides</h2>
-            <p>Compare against a different CPU or GPU before an upgrade.</p>
+            <p>Try a different CPU, GPU or RAM capacity before an upgrade.</p>
             <div class="form-grid">
               <label><span>Evaluation GPU</span><span class="select-field"><select id="gpu-select"></select>{{ icon('chevron') }}</span></label>
               <label><span>CPU model override</span><input id="cpu-override" maxlength="160" placeholder="Use detected CPU"></label>
+              <label><span>RAM override (GB)</span><input id="ram-override" type="number" min="0.25" max="4096" step="0.25" placeholder="Use detected RAM" aria-describedby="ram-override-help"></label>
               <label><span>GPU model override</span><input id="gpu-override" maxlength="160" placeholder="Use selected GPU"></label>
               <label><span>Simulated GPU VRAM (GB)</span><input id="gpu-vram" type="number" min="0" max="512" step="0.25" placeholder="Unknown" aria-describedby="simulation-help"></label>
               <label><span>Simulated GPU DirectX support</span><span class="select-field"><select id="gpu-directx" aria-describedby="simulation-help"><option value="unknown">Unknown / detected</option><option value="10">DirectX 10</option><option value="11">DirectX 11</option><option value="12">DirectX 12</option></select>{{ icon('chevron') }}</span></label>
             </div>
-            <p id="simulation-help">Enter a GPU model override to use simulated VRAM and DirectX capabilities. These values are supplied by you, not detected.</p>
+            <p id="simulation-help">Enter a GPU model override to set its VRAM and DirectX support. Game compatibility uses VRAM for GPU checks.</p>
+            <p id="ram-override-help">RAM is system memory, separate from GPU VRAM. Leave blank to use detected RAM.</p>
             <div class="actions"><button type="submit" class="primary">Save hardware</button><button type="button" class="secondary" id="reset">Reset overrides</button><a href="/" class="text-link" id="hardware-return"><span>Find a game</span>{{ icon('right') }}</a></div>
           </section>
         </form>
+      </section>
+      <section class="panel section-card feature-panel" aria-labelledby="saved-profiles-heading">
+        <header class="feature-header">
+          <div><h2 id="saved-profiles-heading">Saved PC profiles</h2><p>Keep your current setup or add a gaming laptop to check and compare.</p></div>
+          <a class="button secondary" href="/library#comparison-heading">Compare in My Library {{ icon('right') }}</a>
+        </header>
+        <details id="laptop-picker" class="laptop-picker">
+          <summary><span>Add a gaming laptop</span><span class="laptop-picker-hint">Find your model and start with its specs</span></summary>
+          <div class="laptop-picker-body">
+            <form id="laptop-search-form" class="form-grid laptop-search-form" role="search" aria-label="Laptop configurations">
+              <label><span>Catalog</span><span class="select-field"><select id="laptop-search-source"><option value="online">Notebookcheck · Online</option><option value="bundled">Starter catalog · Offline</option></select>{{ icon('chevron') }}</span></label>
+              <label><span>Laptop model or product code</span><input id="laptop-query" type="search" maxlength="120" placeholder="e.g. MSI Cyborg 15 A13VF" autocomplete="off" aria-describedby="laptop-coverage"></label>
+              <button type="submit" class="primary">Search laptops</button>
+            </form>
+            <p id="laptop-coverage" class="feature-status">No account needed. Previously loaded specs are available offline.</p>
+            <p id="laptop-search-status" class="feature-status" role="status" aria-live="polite" aria-atomic="true"></p>
+            <div id="laptop-results" class="laptop-results"></div>
+            <form id="laptop-create-form" class="laptop-review" hidden>
+              <header class="feature-header"><div><p class="eyebrow">Review your configuration</p><h3 id="laptop-selected-name"></h3></div><button id="laptop-cancel" type="button" class="secondary">Back to results</button></header>
+              <p id="laptop-selected-specs"></p>
+              <p id="laptop-source" class="feature-status"></p>
+              <p id="laptop-configuration-note" class="feature-status"></p>
+              <div class="form-grid laptop-fields">
+                <label><span>Profile name</span><input id="laptop-name" required maxlength="80"></label>
+                <label><span>Installed RAM (GB)</span><input id="laptop-ram" type="number" required min="1" max="512" step="1"></label>
+                <label><span>Windows version</span><select id="laptop-os"><option>Windows 11 Home</option><option>Windows 11 Pro</option><option>Windows 10 Home</option><option>Windows 10 Pro</option><option>Unknown</option></select></label>
+                <label><span>Available install space (GB)</span><input id="laptop-space" type="number" min="0" max="65536" step="any" placeholder="Unknown" aria-describedby="laptop-review-note"></label>
+              </div>
+              <p id="laptop-review-note" class="feature-status">Adjust RAM and Windows if you upgraded them. Leave available space blank if unknown. Laptop FPS depends on power settings, cooling and available benchmark data.</p>
+              <div class="actions"><button type="submit" class="primary">Create laptop profile</button></div>
+              <p id="laptop-create-status" class="feature-status" role="status"></p>
+            </form>
+          </div>
+        </details>
+        <form id="profile-save-form" class="form-grid profile-editor">
+          <label><span>Profile name</span><input id="profile-name" required maxlength="80" placeholder="My PC or planned GPU upgrade"></label>
+          <button type="submit" class="primary">Save current profile</button>
+        </form>
+        <p id="profiles-status" class="feature-status" role="status"></p>
+        <div id="saved-profiles"></div>
       </section>
     {% elif page == '/settings' %}
       <div class="page-heading"><div><h1>Settings</h1><p>Manage data sources and check Groq availability.</p></div><button class="primary" id="refresh" type="button">{{ icon('refresh') }} Refresh data</button></div>
@@ -308,6 +420,9 @@
               {% endfor %}
             </fieldset>
           </div>
+          <div class="fps-target-control"><label>Target FPS<input id="fps-target" type="number" min="1" max="500" value="60" list="fps-target-options" aria-describedby="fps-target-help"></label>
+            <datalist id="fps-target-options"><option value="30"><option value="60"><option value="120"><option value="144"></datalist>
+            <p id="fps-target-help">Choose a target to highlight the highest preset that reaches it.</p><p id="fps-target-result" role="status"></p></div>
           <ul class="fps-legend" aria-label="Frame rate guide"><li class="pass">60+ smooth</li><li class="unknown">30–59 playable</li><li class="fail">Under 30 choppy</li></ul>
           <div id="fps-results" aria-live="polite"></div>
         </section>

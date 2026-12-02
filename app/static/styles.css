@@ -905,6 +905,127 @@ body { overflow-x: clip; }
   .pc-overview .evaluation-profile { margin-top: 16px; }
   .pc-overview .profile-grid > div, .pc-overview .profile-grid > div:last-child { min-height: 72px; }
 }
+.library-overview { display: grid; gap: 20px; }
+.library-overview :is(#library-empty, #library-status) { margin-top: 0; }
+.library-overview .game-card-grid { margin-block: 0; }
+.feature-header, .feature-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; }
+.feature-header > div { flex: 1 1 22rem; min-width: 0; }
+.feature-header p, .feature-panel .feature-status, #library-fps-help { color: var(--muted); font-size: 14px; margin-top: 6px; }
+.feature-panel .feature-status:not(:empty) { margin-top: 14px; }
+.feature-panel .feature-status:empty { margin: 0; }
+.feature-panel .feature-status.is-success { color: var(--green); }
+.feature-panel .feature-status.error { color: var(--red); }
+.feature-panel .form-grid { margin-top: 20px; }
+.feature-panel .form-grid label > span:first-child { min-height: 0; }
+.feature-panel .select-field select { padding-inline-end: 36px; }
+.feature-panel .select-field .icon { width: 16px; height: 16px; right: 12px; }
+.feature-toolbar { margin-top: 16px; }
+.comparison-game { border-top: 1px solid var(--border); margin-top: 24px; padding-top: 20px; }
+#comparison-results > p, .saved-profile p, .saved-profile h3 { overflow-wrap: anywhere; }
+#saved-profiles:not(:empty) { display: grid; gap: 12px; margin-top: 20px; }
+#saved-profiles > p, .saved-profile > p { color: var(--muted); font-size: 14px; }
+.saved-profile { padding: clamp(14px, 2.4vw, 22px); border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+.saved-profile h3 { margin: 0 0 6px; }
+.comparison-builds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
+.comparison-builds .comparison-role { font: 700 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; margin-bottom: 6px; }
+#comparison-results .comparison-note { color: var(--muted); font-size: 14px; margin-top: 12px; }
+.feature-panel .profile-editor { grid-template-columns: minmax(0, 360px) auto; align-items: end; justify-content: start; gap: 12px; }
+.profile-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.profile-delete:hover { color: var(--red); }
+.laptop-picker { margin: 20px 0; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+.laptop-picker > summary { display: grid; grid-template-columns: 12px minmax(0, 1fr); padding: 18px; cursor: pointer; color: var(--text); font-weight: 600; }
+.laptop-picker-hint { grid-column: 2; display: block; margin: 0; color: var(--muted); font-size: 13px; font-weight: 400; }
+.laptop-picker-body { padding: 0 clamp(14px, 2.4vw, 22px) 20px; }
+.laptop-picker > summary { padding-bottom: 14px; }
+.laptop-picker .laptop-search-form { margin-top: 12px; gap: 18px; }
+.laptop-picker :is(input, select):focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.laptop-picker :is(input, select):focus-visible { border-color: var(--border); outline: 2px solid var(--accent); outline-offset: 2px; box-shadow: none; }
+.laptop-picker #laptop-coverage { margin-top: 12px; font-size: 13px; }
+.laptop-picker #laptop-search-status { margin-top: 12px; min-height: 20px; font-size: 13px; }
+.laptop-picker #laptop-search-status:empty { display: none; }
+.laptop-results:empty { margin-top: 0; }
+.laptop-search-form > button { min-width: 154px; min-height: 48px; }
+.laptop-result > button { min-width: 166px; }
+.laptop-review button[type="submit"] { min-width: 184px; }
+.laptop-result-skeleton { min-height: 150px; pointer-events: none; }
+.laptop-result-skeleton .skeleton { height: 14px; width: 84%; }
+.laptop-result-skeleton .skeleton:first-child { width: 62%; height: 20px; }
+.laptop-result-skeleton .skeleton:last-child { width: 140px; height: 40px; margin-top: auto; }
+.laptop-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; margin-top: 16px; }
+.laptop-result { display: flex; flex-direction: column; align-items: flex-start; gap: 9px; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); min-width: 0; }
+.laptop-result h3 { font-size: 16px; margin: 0; }
+.laptop-result p { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.laptop-result button { margin-top: auto; }
+.laptop-review { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--border); }
+.laptop-review h3 { margin: 4px 0; }
+.laptop-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 18px 0; }
+.laptop-search-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; align-items: end; gap: 12px; }
+@media (max-width: 760px) { .laptop-search-form { grid-template-columns: minmax(0, 1fr); } .laptop-search-form button { justify-self: start; } }
+.laptop-active { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px; margin-top: 12px; border: 1px solid var(--accent); border-radius: 10px; }
+.laptop-active p { flex: 1 1 220px; overflow-wrap: anywhere; font-size: 14px; }
+@media (max-width: 600px) { .laptop-fields { grid-template-columns: minmax(0, 1fr); } }
+.comparison-scroll { overflow-x: auto; margin-top: 16px; }
+.comparison-scroll-hint { display: none; }
+@media (max-width: 640px) { .comparison-scroll-hint { display: block; } }
+.comparison-table { width: 100%; min-width: 560px; border-collapse: collapse; }
+.comparison-table caption { text-align: left; padding-bottom: 12px; }
+.comparison-table th, .comparison-table td { text-align: left; vertical-align: top; padding: 14px; border-bottom: 1px solid var(--border); }
+.comparison-table th { overflow-wrap: anywhere; }
+.comparison-table td { width: 40%; }
+.comparison-table td > strong { display: block; margin-bottom: 8px; }
+.comparison-table details { margin-top: 8px; }
+.discovery-callout { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; }
+.discovery-callout p { margin: 4px 0 0; }
+#discover-results-heading { margin-bottom: 6px; }
+#discover-games { margin-top: 16px; }
+#discover-games .game-card { height: 100%; }
+#discover-games small { line-height: 1.5; }
+#discover-form > p { margin-top: 16px; }
+.library-filters { min-inline-size: 0; margin: 0; }
+.library-filters .form-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 0; }
+#library-fps-help { margin-top: 12px; color: var(--muted); }
+.library-filters .feature-toolbar { border-top: 1px solid var(--border); padding-top: 12px; }
+.library-filters .feature-toolbar p, .fps-target-control p { margin: 0; color: var(--muted); }
+.library-filters .feature-toolbar p.error, .fps-target-control p.error { color: var(--red); }
+.steam-selection { justify-content: flex-start; }
+.steam-rows { margin: 14px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.steam-rows li { min-width: 0; }
+#steam-scan-preview li, #steam-installed-list label {
+  display: flex; align-items: center; gap: 10px; min-height: 54px; height: 100%; padding: 9px 12px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
+}
+#steam-scan-preview .skeleton-icon { width: 18px; height: 18px; border-radius: 4px; }
+#steam-installed-list label { cursor: pointer; transition: background-color var(--dur-state), border-color var(--dur-state); }
+#steam-installed-list label:has(input:enabled):is(:hover, :focus-within) { border-color: var(--accent); }
+#steam-installed-list label:has(input:checked:enabled) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
+#steam-installed-list label:has(input:disabled) { cursor: default; }
+#steam-installed-list input { margin: 0; width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+.steam-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.steam-saved { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; color: var(--green); font-size: 12px; }
+.steam-saved .icon { width: 14px; height: 14px; }
+.fps-target-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 6px 24px 14px; }
+.fps-target-control #fps-target-result { flex-basis: 100%; color: var(--text); font-weight: 600; }
+.fps-target-control label { display: flex; align-items: center; gap: 10px; }
+.fps-target-control input { width: 88px; min-height: 44px; padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--text); }
+.fps-tick.at-start .fps-tick-label { transform: none; }
+.fps-tick.at-end .fps-tick-label { transform: translateX(-100%); }
+@media (max-width: 760px) {
+  .library-filters .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .library-filters .form-grid label { grid-template-rows: 1fr auto; }
+  .library-filters .form-grid :is(input, select) { padding-inline: 8px; font-size: 14px; }
+  .library-filters .select-field select { padding-inline-end: 26px; }
+  .library-filters .select-field .icon { right: 7px; }
+}
+@media (max-width: 640px) {
+  .fps-target-control { margin-inline: 16px; }
+  #discover-form .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #discover-form label:first-child, #discover-form label:last-child { grid-column: 1 / -1; }
+  .feature-panel .profile-editor { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .comparison-builds { grid-template-columns: minmax(0, 1fr); }
+  .profile-editor label { width: 100%; }
+}
+@media (max-width: 540px) { .steam-rows { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 360px) { .library-filters .form-grid { grid-template-columns: minmax(0, 1fr); } }
 .segmented label { min-width: 52px; }
 .game-source > span { color: var(--text); padding: 3px 6px; border-radius: 6px; background: color-mix(in srgb, var(--bg) 88%, transparent); }
 .badge:has(.badge-hint) { min-height: 44px; align-content: center; }

@@ -144,7 +144,7 @@ async function flushTileVerdicts() {
 }
 
 function renderTileVerdict(slot, id, result, index) {
-  const states = {runs: ["RUNS", "pass"], playable: ["PLAYABLE", "mixed"],
+  const states = {runs: ["RUNS", "pass"], playable: ["PLAYABLE", "pass"],
     below: ["BELOW MIN", "fail"], unknown: ["NO DATA", "neutral"]};
   const [defaultLabel, tone] = states[result?.status] || states.unknown;
   const label = result?.status === "unknown" ? ({partial: "PARTIAL DATA", unresolved: "UNVERIFIED", unavailable: "UNAVAILABLE"}[result.unknownReason] || "UNAVAILABLE") : defaultLabel;
@@ -163,7 +163,7 @@ function renderTileVerdict(slot, id, result, index) {
     "dur-nav", {delay, easing: motionToken("ease-pop"), fill: "backwards"});
 }
 
-function renderGameCards(list, games, description, artwork, remove) {
+function renderGameCards(list, games, description, artwork, remove, knownVerdicts) {
   const existing = new Map([...list.children].map((item) => [item.dataset.gameId, item]));
   const desired = games.map((game, index) => {
     if (existing.has(game.id)) return existing.get(game.id);
@@ -196,7 +196,8 @@ function renderGameCards(list, games, description, artwork, remove) {
       if (sessionOnce("tile-enter:" + game.id + ":" + artwork)) {
         revealOnScroll(item, index, artwork === "recent-art" ? "translateX(-8px)" : "translateY(12px)", "stagger-short");
       }
-      whenVisible(card, () => {
+      if (knownVerdicts?.has(game.id)) renderTileVerdict(slot, game.id, knownVerdicts.get(game.id), index);
+      else whenVisible(card, () => {
         slot.firstElementChild?.classList.add("near-tile");
         if (!verdictQueue.has(game.id)) verdictQueue.set(game.id, []);
         verdictQueue.get(game.id).push({slot, index});
@@ -295,6 +296,61 @@ function libraryPage() {
   const skeletonGrid = byId("library-skeleton");
   const retry = byId("library-retry");
   const removals = new Set();
+  const filters = byId("library-filters");
+  const compatibility = byId("library-compatibility");
+  const space = byId("library-space");
+  const fps = byId("library-fps");
+  const sort = byId("library-sort");
+  const filterStatus = byId("library-filter-status");
+  let games = [];
+  let metrics;
+  let pending;
+  let revision = 0;
+
+  function draw() {
+    const threshold = fps.validity.valid ? Number(fps.value) : 0;
+    const matches = games.filter(({id}) => {
+      const score = metrics?.get(id);
+      return (!compatibility.value || score?.status === compatibility.value) &&
+        (!space.value || score?.space === space.value) &&
+        (!threshold || (score?.peakFps ?? -1) >= threshold);
+    });
+    if (sort.value === "name") matches.sort((a, b) => a.name.localeCompare(b.name));
+    if (sort.value === "fps") matches.sort((a, b) => (metrics?.get(b.id)?.peakFps ?? -1) - (metrics?.get(a.id)?.peakFps ?? -1));
+    renderGameCards(list, matches, ({year}) => year, "library-art",
+      {run: remove, style: "remove-library", collection: "library"}, metrics);
+    empty.hidden = games.length > 0;
+    filters.hidden = !games.length;
+    report(filterStatus, !matches.length ? "No saved games match these filters." :
+      `Showing ${matches.length} of ${games.length} saved ${games.length === 1 ? "game" : "games"}.`);
+  }
+
+  async function filterGames() {
+    if (!fps.validity.valid) { report(filterStatus, "Enter a whole number from 1 to 500 FPS.", true); return; }
+    const needsMetrics = compatibility.value || space.value || fps.value || sort.value === "fps";
+    if (!needsMetrics || metrics) { draw(); return; }
+    const generation = revision;
+    report(filterStatus, "Checking compatibility and 1080p FPS…");
+    try {
+      pending ||= (async () => {
+        const ids = games.map(({id}) => id);
+        const results = new Map();
+        for (let start = 0; start < ids.length; start += 20) {
+          if (generation !== revision) break;
+          const batch = await call("/api/library/metrics", jsonRequest("POST", {appIds: ids.slice(start, start + 20)}));
+          for (const result of batch.results) results.set(result.appId, result);
+        }
+        return results;
+      })();
+      const results = await pending;
+      if (generation === revision) {
+        metrics = results;
+        if (fps.validity.valid) draw();
+      }
+    } catch (error) {
+      if (generation === revision) report(filterStatus, error.message + " Change a filter to retry.", true);
+    } finally { if (generation === revision) pending = null; }
+  }
 
   async function remove(game, item, button) {
     if (button.hasAttribute("aria-disabled")) return;
@@ -306,10 +362,10 @@ function libraryPage() {
       await request;
       const focused = item.contains(document.activeElement);
       const neighbor = item.nextElementSibling || item.previousElementSibling;
-      item.remove();
-      empty.hidden = list.childElementCount > 0;
-      list.hidden = !empty.hidden;
-      if (focused) (neighbor?.querySelector("a") || empty.querySelector("a")).focus();
+      games = games.filter(({id}) => id !== game.id);
+      if (pending) { revision++; pending = null; }
+      await filterGames();
+      if (focused) (neighbor?.isConnected ? neighbor.querySelector("a") : empty.hidden ? byId("library-clear") : empty.querySelector("a")).focus();
       report(status, game.name + " removed from your library.");
     } catch (error) {
       toast("Could not remove " + game.name + ". " + error.message, {error: true});
@@ -320,6 +376,8 @@ function libraryPage() {
   }
 
   async function load() {
+    const generation = ++revision;
+    metrics = pending = null;
     const retryFocused = document.activeElement === retry;
     retry.hidden = true;
     list.hidden = true;
@@ -330,29 +388,200 @@ function libraryPage() {
     report(status, "Loading your library…");
     await Promise.allSettled(removals);
     try {
-      const {games} = await call("/api/library");
+      const data = await call("/api/library");
+      if (generation !== revision) return;
+      games = data.games;
       list.replaceChildren();
-      renderGameCards(list, games, ({year}) => year, "library-art",
-        {run: remove, style: "remove-library", collection: "library"});
-      empty.hidden = games.length > 0;
+      draw();
+      await filterGames();
       report(status, "");
     } catch (error) {
+      if (generation !== revision) return;
       list.hidden = true;
       report(status, "Could not load your library. " + error.message, true);
       status.classList.remove("visually-hidden");
       retry.hidden = false;
     } finally {
-      skeletonGrid.hidden = true;
-      list.inert = false;
-      if (retryFocused && document.activeElement === document.body) {
-        (retry.hidden ? (list.querySelector("a") || empty.querySelector("a")) : retry).focus();
+      if (generation === revision) {
+        skeletonGrid.hidden = true;
+        list.inert = false;
+        if (retryFocused && document.activeElement === document.body) {
+          (retry.hidden ? (list.querySelector("a") || empty.querySelector("a")) : retry).focus();
+        }
       }
     }
   }
 
   retry.addEventListener("click", load);
+  filters.addEventListener("change", filterGames);
+  byId("library-clear").addEventListener("click", () => {
+    compatibility.value = space.value = fps.value = "";
+    sort.value = "recent";
+    draw();
+  });
+  steamImport(load);
   window.addEventListener("pageshow", ({persisted}) => { if (persisted) load(); });
   load();
+}
+
+function steamImport(refreshLibrary) {
+  const scan = byId("steam-scan");
+  const form = byId("steam-import-form");
+  const status = byId("steam-import-status");
+  const list = byId("steam-installed-list");
+  const preview = byId("steam-scan-preview");
+  const toggle = byId("steam-toggle");
+  const submit = form.querySelector('[type="submit"]');
+  const choices = () => [...list.querySelectorAll('input:not(:disabled)')];
+  const savedTag = () => {
+    const tag = text("small", "In library", "steam-saved");
+    tag.prepend(icon("check"));
+    return tag;
+  };
+  const sync = () => {
+    const inputs = choices();
+    const count = inputs.filter(({checked}) => checked).length;
+    toggle.disabled = !inputs.length;
+    toggle.textContent = count && count === inputs.length ? "Clear selection" : "Select all";
+    submit.disabled = !count || count > 1000;
+    submit.textContent = count ? `Add ${count} to library` : "Add selected to library";
+    if (count > 1000) report(status, "Select up to 1,000 apps per import.", true);
+  };
+  function render(games) {
+    list.replaceChildren();
+    for (const game of games) {
+      const item = text("li");
+      const label = text("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = game.id;
+      input.checked = input.disabled = game.saved;
+      label.append(input, text("span", game.name, "steam-title"));
+      if (game.saved) label.append(savedTag());
+      item.append(label);
+      list.append(item);
+    }
+    form.hidden = !games.length;
+    sync();
+    [...list.children].slice(0, 12).forEach((item, index) => {
+      motion(item, [{opacity: 0, transform: "translateY(7px)"}, {opacity: 1, transform: "translateY(0)"}],
+        "dur-nav", {delay: Math.min(index, 6) * motionTime("stagger-short"), fill: "backwards"});
+    });
+  }
+  const requestScan = () => call("/api/steam-installed");
+  scan.addEventListener("click", async () => {
+    const restoreFocus = document.activeElement === scan;
+    scan.disabled = true;
+    busyButton(scan, "Scanning…");
+    form.hidden = true;
+    preview.hidden = false;
+    status.classList.remove("is-success");
+    report(status, "Scanning Steam libraries…");
+    try {
+      const [{games}] = await Promise.all([requestScan(), !reducedMotion.matches && after("dur-nav")]);
+      preview.hidden = true;
+      render(games);
+      report(status, games.length ? `Found ${games.length} installed Steam ${games.length === 1 ? "app" : "apps"}.` : "No installed Steam apps found on this PC.");
+    } catch (error) { report(status, error.message, true); }
+    finally {
+      preview.hidden = true;
+      busyButton(scan);
+      scan.disabled = false;
+      if (restoreFocus && document.activeElement === document.body) scan.focus({preventScroll: true});
+    }
+  });
+  form.addEventListener("change", sync);
+  toggle.addEventListener("click", () => {
+    const inputs = choices();
+    const select = inputs.some(({checked}) => !checked);
+    for (const input of inputs) input.checked = select;
+    sync();
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const inputs = choices();
+    const appIds = inputs.filter(({checked}) => checked).map(({value}) => value);
+    if (!appIds.length || appIds.length > 1000 || scan.disabled) return;
+    const restoreFocus = form.contains(document.activeElement);
+    scan.disabled = true;
+    form.inert = true;
+    busyButton(submit, "Importing…");
+    status.classList.remove("is-success");
+    report(status, "Adding selected apps…");
+    let imported = false;
+    try {
+      const {added} = await call("/api/steam-installed/import", jsonRequest("POST", {appIds}));
+      imported = true;
+      for (const input of inputs.filter(({checked}) => checked)) {
+        input.disabled = true;
+        const row = input.parentElement;
+        const tag = savedTag();
+        row.append(tag);
+        motion(tag, [{opacity: 0, transform: "scale(.9)"}, {opacity: 1, transform: "scale(1)"}], "dur-nav");
+        motion(row, [{borderColor: "var(--accent)"}, {borderColor: "var(--border)"}], "dur-number");
+      }
+      report(status, `Added ${added} ${added === 1 ? "app" : "apps"} to your library.`);
+      status.classList.add("is-success");
+      revealUpdate(status);
+      await refreshLibrary();
+    } catch (error) { report(status, error.message, true); }
+    finally {
+      form.inert = false;
+      busyButton(submit);
+      scan.disabled = false;
+      sync();
+      if (restoreFocus && document.activeElement === document.body) {
+        (imported ? choices()[0] || scan : submit).focus({preventScroll: true});
+      }
+    }
+  });
+}
+
+function discoverPage() {
+  const form = byId("discover-form");
+  const more = byId("discover-more");
+  const list = byId("discover-games");
+  const status = byId("discover-status");
+  const submit = form.querySelector("button");
+  let criteria;
+  let offset = null;
+  let scanned = 0;
+  let games = [];
+
+  async function search(append = false) {
+    if (submit.disabled || append && offset === null) return;
+    submit.disabled = more.disabled = true;
+    list.setAttribute("aria-busy", "true");
+    if (!append) {
+      criteria = new URLSearchParams(new FormData(form));
+      if (!criteria.get("target")) criteria.delete("target");
+      games = [];
+      scanned = 0;
+      offset = null;
+      list.replaceChildren();
+      list.hidden = more.hidden = true;
+    }
+    report(status, "Checking the catalog…");
+    try {
+      criteria.set("offset", append ? offset : 0);
+      const result = await call("/api/discover?" + criteria);
+      games.push(...result.games);
+      scanned += result.scanned;
+      offset = result.next;
+      renderGameCards(list, games, (game) => [game.year, game.partial ? "Matches available requirements" : "Meets selected requirements",
+        game.fps ? `≈ ${fpsLabel(game.fps)} FPS · ${criteria.get("resolution")} ${criteria.get("preset")}` : "FPS unavailable"].filter(Boolean).join(" · "));
+      report(status, games.length ? `${games.length} matching ${games.length === 1 ? "game" : "games"} · ${scanned} checked.` :
+        offset === null ? "No games match these filters." : `No matches in the first ${scanned} checked. You can check more games.`);
+      if (offset === null && append && document.activeElement === more) submit.focus();
+      more.hidden = offset === null;
+    } catch (error) { report(status, error.message + " Try again.", true); }
+    finally {
+      submit.disabled = more.disabled = false;
+      list.setAttribute("aria-busy", "false");
+    }
+  }
+  form.addEventListener("submit", (event) => { event.preventDefault(); search(); });
+  more.addEventListener("click", () => search(true));
 }
 
 function setupGameLibrary(key) {
@@ -645,7 +874,8 @@ async function home() {
   const scanning = sessionOnce("home-hardware");
   if (!scanning) byId("summary").classList.add("static-scan");
   try {
-    const {profile, scannedAt} = await call("/api/pc");
+    const {profile, scannedAt, active_laptop} = await call("/api/pc");
+    if (active_laptop) byId("hardware-heading").textContent = active_laptop.name;
     const values = {GPU: profile.gpu?.name, CPU: profile.cpu?.trim().replace(/\s+\d+[- ]Core Processor$/i, ""), RAM: gib(profile.ram)};
     byId("summary").replaceChildren(...Object.entries(values).map(([label, value]) => {
       const chip = text("span", "", "chip");
@@ -655,7 +885,9 @@ async function home() {
     if (scanning) [...byId("summary").children].forEach((chip, index) => motion(chip, [{opacity: .4}, {opacity: 1}],
       "dur-state", {delay: index * motionTime("stagger"), fill: "backwards"}));
     const freshness = byId("hardware-freshness");
-    if (scannedAt) {
+    if (active_laptop) {
+      freshness.lastElementChild.textContent = "Saved laptop profile · Change in My PC";
+    } else if (scannedAt) {
       const updateTime = () => {
         const seconds = Math.max(0, Math.floor(Date.now() / 1000 - scannedAt));
         freshness.classList.toggle("recent-scan", seconds < 300);
@@ -702,6 +934,7 @@ async function myPc() {
   const gpu = byId("gpu-select");
   const drives = byId("drive-options");
   const cpuOverride = byId("cpu-override");
+  const ramOverride = byId("ram-override");
   const gpuOverride = byId("gpu-override");
   const gpuVram = byId("gpu-vram");
   const gpuDirectx = byId("gpu-directx");
@@ -717,6 +950,7 @@ async function myPc() {
   let saveTimer;
   let previousScan = new Map();
   let currentInventory;
+  let currentLaptop = false;
   let lastFree;
   let initialInventory = true;
   function setHardwareLoading(loading) {
@@ -725,8 +959,8 @@ async function myPc() {
     formSkeleton.hidden = !loading || !form.hidden;
     inventoryList.setAttribute("aria-busy", String(loading));
     rescan.disabled = loading;
-    for (const control of form.querySelectorAll("button, input, select")) control.disabled = loading;
-    if (!loading) simulationState();
+    for (const control of form.querySelectorAll("button, input, select")) control.disabled = loading || currentLaptop;
+    if (!loading && !currentLaptop) simulationState();
   }
   function spec(label, iconName, value, note, merged, selected = false, key = iconName) {
     const card = text("div", "", "panel spec-card");
@@ -764,7 +998,7 @@ async function myPc() {
     return item;
   }
   function simulationState() {
-    gpuVram.disabled = gpuDirectx.disabled = !gpuOverride.value.trim();
+    gpuVram.disabled = gpuDirectx.disabled = currentLaptop || !gpuOverride.value.trim();
   }
   function overrideState() {
     simulationState();
@@ -809,6 +1043,10 @@ async function myPc() {
 
   function render(data, rescanned = false) {
     const {inventory, settings, profile} = data;
+    const laptop = data.active_laptop;
+    currentLaptop = Boolean(laptop);
+    byId("laptop-active").hidden = !laptop;
+    byId("laptop-active-label").textContent = laptop ? `${laptop.name} · ${gib(profile.ram)} RAM · ${profile.os || "Windows unknown"}. Game checks use this saved laptop.` : "";
     currentInventory = inventory;
     const hadProfile = !activeProfile.hidden;
     const duplicates = new Map();
@@ -819,22 +1057,24 @@ async function myPc() {
       return {...adapter, label: sameName > 1 ? adapter.name + " · Adapter " + index : adapter.name};
     });
     const adapter = adapters.find(({id}) => id === profile.gpu?.id);
-    const gpuName = settings.gpu_override ? profile.gpu?.name : adapter?.label ?? profile.gpu?.name;
-    const gpuMarker = settings.gpu_override ? "Override" : {automatic: "Automatic", manual: "Manual"}[profile.gpu_selection];
+    const gpuName = laptop || settings.gpu_override ? profile.gpu?.name : adapter?.label ?? profile.gpu?.name;
+    const gpuMarker = laptop ? "Laptop profile" : settings.gpu_override ? "Override" : {automatic: "Automatic", manual: "Manual"}[profile.gpu_selection];
     activeProfile.replaceChildren();
     profileItem("Graphics", "gpu", profileValue(gpuName, gpuMarker));
-    profileItem("Processor", "cpu", profileValue(profile.cpu, settings.cpu_override ? "Override" : ""));
+    const processorValue = profileValue(profile.cpu, laptop ? "Laptop profile" : settings.cpu_override ? "Override" : "");
+    processorValue.append(text("small", `${gib(profile.ram)} RAM${!laptop && settings.ram_override_gb != null ? " · Override" : ""}`));
+    profileItem("Processor & memory", "cpu", processorValue);
     driveSummary(profile.drive);
     activeProfile.hidden = false;
     if (hadProfile) revealUpdate(activeProfile);
     byId("profile-unavailable").hidden = true;
-    byId("edit-hardware").hidden = false;
+    byId("edit-hardware").hidden = Boolean(laptop);
     inventoryList.replaceChildren(
-      spec("Processor", "cpu", inventory.cpu?.trim(), null, null, Boolean(inventory.cpu && !settings.cpu_override)),
-      adapters.length ? spec("Graphics adapter", "gpu", adapters[0].label, "Dedicated VRAM · " + gib(adapters[0].vram), adapters[0].merged_count, !settings.gpu_override && adapters[0].id === adapter?.id, adapters[0].id) : spec("Graphics adapter", "gpu"),
+      spec("Processor", "cpu", inventory.cpu?.trim(), null, null, Boolean(!laptop && inventory.cpu && !settings.cpu_override)),
+      adapters.length ? spec("Graphics adapter", "gpu", adapters[0].label, "Dedicated VRAM · " + gib(adapters[0].vram), adapters[0].merged_count, !laptop && !settings.gpu_override && adapters[0].id === adapter?.id, adapters[0].id) : spec("Graphics adapter", "gpu"),
       spec("Installed RAM", "ram", gib(inventory.ram)),
       spec("Operating system", "os", inventory.os, [inventory.arch, inventory.build && "Build " + inventory.build].filter(Boolean).join(" · ")),
-      ...adapters.slice(1).map((adapter) => spec("Graphics adapter", "gpu", adapter.label, "Dedicated VRAM · " + gib(adapter.vram), adapter.merged_count, !settings.gpu_override && adapter.id === profile.gpu?.id, adapter.id)),
+      ...adapters.slice(1).map((adapter) => spec("Graphics adapter", "gpu", adapter.label, "Dedicated VRAM · " + gib(adapter.vram), adapter.merged_count, !laptop && !settings.gpu_override && adapter.id === profile.gpu?.id, adapter.id)),
     );
     inventoryList.hidden = false;
     const nextScan = new Map();
@@ -887,10 +1127,13 @@ async function myPc() {
     gpu.replaceChildren(option("Automatic", ""), ...adapters.map((item) => option(item.label, item.id)));
     gpu.value = profile.gpu_selection === "manual" ? profile.gpu.id : "";
     cpuOverride.value = settings.cpu_override || "";
+    ramOverride.value = settings.ram_override_gb ?? "";
     gpuOverride.value = settings.gpu_override || "";
     gpuVram.value = settings.gpu_vram_gb ?? "";
     gpuDirectx.value = settings.gpu_directx || "unknown";
     overrideState();
+    form.querySelectorAll("input, select, button").forEach((control) => { control.disabled = Boolean(laptop); });
+    simulationState();
     initialInventory = false;
     form.hidden = false;
     const incomplete = !inventory.cpu || !inventory.ram || !inventory.os || !adapters.length || !inventory.drives.length;
@@ -908,6 +1151,7 @@ async function myPc() {
       const data = await call("/api/pc", {method: "PUT", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({gpu_id: gpu.value || null, drive_id: drives.querySelector(":checked")?.value || null,
           cpu_override: reset ? "" : cpuOverride.value, gpu_override: reset ? "" : gpuOverride.value,
+          ram_override_gb: reset || ramOverride.value === "" ? null : Number(ramOverride.value),
           gpu_vram_gb: reset || !gpuOverride.value.trim() || gpuVram.value === "" ? null : Number(gpuVram.value),
           gpu_directx: reset || !gpuOverride.value.trim() ? "unknown" : gpuDirectx.value})});
       notifyDataChange();
@@ -961,7 +1205,394 @@ async function myPc() {
     }
   }
   rescan.addEventListener("click", () => scan(true));
+  byId("use-detected-pc").addEventListener("click", async () => {
+    const button = byId("use-detected-pc");
+    button.disabled = true;
+    try {
+      render(await call("/api/pc/laptop", {method: "DELETE"}));
+      notifyDataChange();
+      report(status, "Game checks now use this PC and its saved hardware settings.");
+      byId("profile-heading").setAttribute("tabindex", "-1");
+      byId("profile-heading").focus();
+    } catch (error) { toast(error.message, {error: true}); }
+    finally { button.disabled = false; }
+  });
   await scan(false);
+  savedProfiles((data) => {
+    render(data);
+    notifyDataChange();
+  });
+}
+
+const jsonRequest = (method, body) => ({method, headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+const profileApi = (id) => "/api/profiles/" + encodeURIComponent(id);
+function profileDescription(snapshot) {
+  const pc = snapshot.profile;
+  return [pc.cpu || "CPU unknown", pc.gpu?.name || "GPU unknown", gib(pc.ram) + " RAM",
+    pc.os || "Windows unknown", pc.drive ? `${pc.drive.id} ${gib(pc.drive.free)} free (${pc.drive.media || "type unknown"})` : "Drive unknown",
+    "Saved " + stamp(snapshot.saved_at)].join(" · ");
+}
+
+async function savedProfiles(onRestore) {
+  const form = byId("profile-save-form");
+  const status = byId("profiles-status");
+  const list = byId("saved-profiles");
+  async function load() {
+    const {profiles} = await call("/api/profiles");
+    list.replaceChildren();
+    if (!profiles.length) list.append(text("p", "No saved profiles yet. Save your current setup before trying an upgrade."));
+    for (const snapshot of profiles) {
+      const card = text("article", "", "saved-profile");
+      card.append(text("h3", snapshot.name), text("p", profileDescription(snapshot)));
+      if (snapshot.laptop) {
+        const source = text("p", `${snapshot.laptop.sku} · ${snapshot.laptop.region} · `);
+        source.append(link(snapshot.laptop.source_name ? snapshot.laptop.source_name + " specifications" : "Manufacturer specifications", snapshot.laptop.source_url));
+        card.append(source);
+      }
+      const rename = text("form", "", "form-grid profile-editor profile-rename");
+      const label = text("label");
+      const name = document.createElement("input");
+      name.value = snapshot.name;
+      name.required = true;
+      name.maxLength = 80;
+      label.append(text("span", "Profile name"), name);
+      const actions = text("div", "", "profile-actions");
+      const save = text("button", "Rename", "secondary");
+      save.type = "submit";
+      const restore = text("button", snapshot.kind === "laptop" ? "Use for game checks" : "Load overrides", "secondary");
+      restore.type = "button";
+      const remove = text("button", "Delete profile", "secondary profile-delete");
+      remove.type = "button";
+      actions.append(save, restore, remove);
+      rename.append(label, actions);
+      card.append(rename);
+      list.append(card);
+      rename.addEventListener("submit", (event) => {
+        event.preventDefault();
+        action(save, async () => {
+          await call(profileApi(snapshot.id), jsonRequest("PATCH", {name: name.value}));
+          await load();
+          if (snapshot.kind === "laptop") onRestore(await call("/api/pc"));
+        }, "Profile renamed.");
+      });
+      restore.addEventListener("click", () => action(restore, async () => {
+        const data = await call(profileApi(snapshot.id) + "/restore", {method: "POST"});
+        onRestore(data);
+      }, snapshot.kind === "laptop" ? "Laptop profile selected for game checks." : "CPU, GPU and RAM settings loaded. Windows details still use this PC."));
+      remove.addEventListener("click", () => action(remove, async () => {
+        await call(profileApi(snapshot.id), {method: "DELETE"});
+        await load();
+        onRestore(await call("/api/pc"));
+        byId("profile-name").focus();
+      }, "Profile deleted."));
+    }
+  }
+  async function action(button, run, message) {
+    button.disabled = true;
+    try { await run(); report(status, message); }
+    catch (error) { report(status, error.message, true); }
+    finally { button.disabled = false; }
+  }
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    action(form.querySelector("button"), async () => {
+      await call("/api/profiles", jsonRequest("POST", {name: byId("profile-name").value}));
+      form.reset();
+      await load();
+    }, "Profile saved. Compare it in My Library.");
+  });
+  laptopPicker(load);
+  try { await load(); }
+  catch (error) { report(status, error.message + " Reload the page to retry.", true); }
+}
+
+function laptopPicker(onCreated) {
+  const picker = byId("laptop-picker");
+  const searchForm = byId("laptop-search-form");
+  const searchSource = byId("laptop-search-source");
+  const searchButton = searchForm.querySelector('[type="submit"]');
+  const query = byId("laptop-query");
+  const results = byId("laptop-results");
+  const status = byId("laptop-search-status");
+  const editor = byId("laptop-create-form");
+  const createStatus = byId("laptop-create-status");
+  let selected = null;
+  let loaded = false;
+  let request = 0;
+  let controller;
+  let timer;
+  let selectionButton;
+  let loadingTimer;
+  const enter = (node) => {
+    node.getAnimations().forEach((animation) => animation.cancel());
+    motion(node, [{opacity: 0, transform: "translateY(6px)"}, {opacity: 1, transform: "translateY(0)"}], "dur-enter");
+  };
+  function searchBusy(working) {
+    clearTimeout(loadingTimer);
+    busyButton(searchButton, working ? "Searching…" : null);
+    searchButton.disabled = working;
+    results.setAttribute("aria-busy", String(working));
+    if (working) loadingTimer = setTimeout(() => {
+      for (let index = 0; index < 2; index++) {
+        const card = text("div", "", "laptop-result laptop-result-skeleton");
+        card.setAttribute("aria-hidden", "true");
+        card.append(skeleton(), skeleton(), skeleton());
+        results.append(card);
+      }
+    }, 150);
+  }
+  const specs = (item) => `${item.cpu} · ${item.gpu} · ${item.vram_gb == null ? "VRAM unspecified" : item.vram_gb + " GB VRAM"} · ${item.tgp_w ? "Up to " + item.tgp_w + " W GPU power" : "GPU power unspecified"}`;
+  const title = (item) => item.name || `${item.brand} ${item.model}`;
+
+  async function choose(candidate, button, verifiedOn) {
+    let item = candidate;
+    let note = "";
+    if (candidate.needs_details) {
+      const sequence = ++request;
+      controller?.abort();
+      controller = new AbortController();
+      button.disabled = true;
+      busyButton(button, "Loading specs…");
+      report(status, `Loading specs for ${title(candidate)}…`);
+      try {
+        const detail = await call("/api/laptops/" + encodeURIComponent(candidate.id), {signal: controller.signal});
+        if (sequence !== request) return;
+        item = detail.configuration;
+        note = detail.stale ? "Using previously retrieved specifications because the online source is unavailable or offline. " : "";
+      } catch (error) {
+        if (sequence === request && error.name !== "AbortError") report(status, error.message, true);
+        return;
+      } finally { button.disabled = false; busyButton(button); }
+    }
+    selected = item;
+    selectionButton = button;
+    byId("laptop-selected-name").textContent = title(item);
+    byId("laptop-selected-specs").textContent = specs(item);
+    const sourceLabel = item.source_name ? item.source_name + " specifications" : "Manufacturer specifications";
+    const dateLabel = item.retrieved_at ? "Retrieved " + stamp(item.retrieved_at) : "Verified " + verifiedOn;
+    byId("laptop-source").replaceChildren(text("span", `${item.sku} · ${item.region} · ${dateLabel} · `), link(sourceLabel, item.source_url));
+    byId("laptop-configuration-note").textContent = note + (item.configuration_note || "Match the product code, CPU and GPU to your laptop before saving.");
+    byId("laptop-name").value = (item.source_name ? title(item) : `${title(item)} (${item.sku})`).slice(0, 80);
+    byId("laptop-ram").value = item.ram_gb ?? "";
+    byId("laptop-os").value = item.os;
+    byId("laptop-space").value = "";
+    report(createStatus, "");
+    report(status, "");
+    results.hidden = true;
+    searchForm.hidden = true;
+    status.hidden = true;
+    editor.hidden = false;
+    byId("laptop-coverage").hidden = true;
+    enter(editor);
+    byId("laptop-name").focus({preventScroll: true});
+  }
+
+  async function search() {
+    clearTimeout(timer);
+    if (searchSource.value === "online" && query.value.trim().length < 3) {
+      report(status, "Enter at least 3 characters to search.");
+      query.focus();
+      return;
+    }
+    const sequence = ++request;
+    controller?.abort();
+    controller = new AbortController();
+    results.replaceChildren();
+    searchBusy(true);
+    report(status, searchSource.value === "online" ? "Searching Notebookcheck…" : "Searching offline catalog…");
+    try {
+      const data = await call("/api/laptops?q=" + encodeURIComponent(query.value) + "&source=" + searchSource.value, {signal: controller.signal});
+      if (sequence !== request) return;
+      clearTimeout(loadingTimer);
+      results.replaceChildren();
+      loaded = true;
+      if (data.source === "online") {
+        const count = data.limited ? "Showing 20 laptops. Refine your search for a closer match." : `${data.total} laptop${data.total === 1 ? "" : "s"} found.`;
+        report(status, [data.total ? count : "No matching laptops. Try a shorter model name.",
+          data.stale ? "Showing saved results; the online catalog is unavailable." : data.cached ? "Using saved results." : ""].filter(Boolean).join(" "));
+      } else {
+        report(status, data.total ? `${data.total} matching configuration${data.total === 1 ? "" : "s"} · ${data.catalog_total} in the starter catalog` : "No matching configuration in this starter catalog. Try the online catalog or a shorter model name.");
+      }
+      for (const item of data.configurations) {
+        const card = text("article", "", "laptop-result");
+        const button = text("button", "Select configuration", "secondary");
+        button.type = "button";
+        button.setAttribute("aria-label", `Select ${title(item)}${item.needs_details ? "" : " " + item.sku}`);
+        card.append(text("h3", title(item)));
+        if (item.needs_details) card.append(text("p", "View specs and check that this configuration matches your laptop."));
+        else card.append(text("p", `${item.sku} · ${item.region}`, "laptop-sku"), text("p", specs(item)), text("p", `${item.ram_gb} GB RAM · ${item.os}`));
+        card.append(button);
+        button.addEventListener("click", () => choose(item, button, data.verified_on));
+        results.append(card);
+      }
+      enter(results);
+    } catch (error) {
+      if (sequence === request && error.name !== "AbortError") {
+        results.replaceChildren();
+        report(status, error.message + " Select Search laptops to retry.", true);
+      }
+    } finally { if (sequence === request) searchBusy(false); }
+  }
+  picker.addEventListener("toggle", () => { if (picker.open && !loaded && searchSource.value === "bundled") search(); });
+  searchForm.addEventListener("submit", (event) => { event.preventDefault(); search(); });
+  query.addEventListener("input", () => {
+    ++request;
+    controller?.abort();
+    results.replaceChildren();
+    clearTimeout(timer);
+    searchBusy(false);
+    if (searchSource.value === "bundled") timer = setTimeout(search, 200);
+    else report(status, "");
+  });
+  searchSource.addEventListener("change", () => {
+    ++request;
+    controller?.abort();
+    clearTimeout(timer);
+    results.replaceChildren();
+    searchBusy(false);
+    byId("laptop-coverage").textContent = searchSource.value === "online"
+      ? "No account needed. Previously loaded specs are available offline."
+      : "A small offline catalog. Match the product code to your laptop.";
+    if (searchSource.value === "bundled") search();
+    else report(status, "");
+  });
+  byId("laptop-cancel").addEventListener("click", () => {
+    editor.hidden = true;
+    searchForm.hidden = results.hidden = status.hidden = false;
+    byId("laptop-coverage").hidden = false;
+    report(status, results.children.length ? "Choose a configuration to review." : "");
+    enter(results);
+    selected = null;
+    (selectionButton?.isConnected ? selectionButton : query).focus();
+  });
+  editor.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!selected) return;
+    const button = editor.querySelector('[type="submit"]');
+    if (button.disabled) return;
+    const body = {configuration_id: selected.id, name: byId("laptop-name").value,
+      ram_gb: Number(byId("laptop-ram").value), os: byId("laptop-os").value,
+      free_space_gb: byId("laptop-space").value === "" ? null : Number(byId("laptop-space").value)};
+    button.disabled = true;
+    busyButton(button, "Creating profile…");
+    byId("laptop-cancel").disabled = true;
+    report(createStatus, "Creating laptop profile…");
+    try {
+      await call("/api/profiles/laptop", jsonRequest("POST", body));
+      // Creation is complete even if refreshing the list fails; never invite a duplicate retry.
+      selected = null;
+      editor.hidden = true;
+      searchForm.hidden = results.hidden = status.hidden = false;
+      byId("laptop-coverage").hidden = false;
+      picker.open = false;
+      report(byId("profiles-status"), "Laptop profile created. Select Use for game checks below, or compare it in My Library.");
+      try { await onCreated(); }
+      catch (error) { report(byId("profiles-status"), "Profile created. Reload the page to display it.", true); }
+      byId("saved-profiles-heading").setAttribute("tabindex", "-1");
+      byId("saved-profiles-heading").focus();
+    } catch (error) { report(createStatus, error.message, true); }
+    finally { button.disabled = false; busyButton(button); byId("laptop-cancel").disabled = false; }
+  });
+}
+
+function comparisonFps(container, result) {
+  if (!result || !["estimated", "measured"].includes(result.status)) {
+    container.append(text("span", "Unavailable"));
+    return;
+  }
+  container.append(text("strong", fpsLabel(result) + " FPS"), badge(result.status));
+  if (result.status === "measured") container.append(text("span", result.cpu_match === true ? "Matching CPU" : result.cpu_match === false ? "Different CPU" : "CPU match unknown", "cell-note"));
+  if (result.cap) container.append(text("span", "Model cap", "cell-note"));
+  container.append(details(result.source || "Source details", result.details || "", result.url));
+}
+
+async function comparisonPage() {
+  const form = byId("comparison-form");
+  const baseline = byId("comparison-baseline");
+  const candidate = byId("comparison-candidate");
+  const button = form.querySelector("button");
+  const status = byId("comparison-status");
+  const output = byId("comparison-results");
+  try {
+    const {profiles} = await call("/api/profiles");
+    for (const item of profiles) {
+      baseline.append(option(item.name, item.id));
+      candidate.append(option(item.name, item.id));
+    }
+    if (profiles.length < 2) { report(status, "Save at least two PC profiles to compare builds."); return; }
+    candidate.selectedIndex = 1;
+    button.disabled = false;
+    form.hidden = false;
+    report(status, "Choose two profiles to compare your saved games.");
+  } catch (error) { report(status, error.message + " Reload the page to retry.", true); return; }
+  form.addEventListener("change", () => {
+    output.replaceChildren();
+    report(status, "Select Compare library to update the results.");
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (baseline.value === candidate.value) { report(status, "Choose two different profiles.", true); return; }
+    const controls = [...form.querySelectorAll("button, select")];
+    controls.forEach((control) => { control.disabled = true; });
+    output.replaceChildren();
+    output.setAttribute("aria-busy", "true");
+    report(status, "Comparing library…");
+    try {
+      const {games} = await call("/api/library");
+      if (!games.length) { report(status, "Add games to My Library to compare them."); return; }
+      for (let start = 0; start < games.length; start += 20) {
+        const result = await call("/api/comparison", jsonRequest("POST", {
+          baseline: baseline.value, candidate: candidate.value,
+          resolution: byId("comparison-resolution").value, appIds: games.slice(start, start + 20).map((game) => game.id),
+        }));
+        if (start === 0) {
+          const builds = text("div", "", "comparison-builds");
+          for (const [label, snapshot] of [["Baseline", result.baseline], ["Candidate", result.candidate]]) {
+            const build = text("article", "", "saved-profile");
+            build.append(text("p", label, "comparison-role"), text("h3", snapshot.name), text("p", profileDescription(snapshot)));
+            builds.append(build);
+          }
+          output.append(builds, text("p", "Differences can reflect benchmark CPUs or data sources. Disk space comes from each saved snapshot.", "comparison-note"));
+        }
+        for (const game of result.games) {
+          const section = text("section", "", "comparison-game");
+          const heading = text("h3");
+          heading.append(link(game.name || games.find((item) => item.id === game.id)?.name || game.id, gameUrl(game.id)));
+          section.append(heading);
+          if (game.error) { section.append(text("p", game.error)); output.append(section); continue; }
+          if (game.partial) section.append(text("p", "Partial requirements: verdicts cover available requirements only."));
+          const [grid, body] = table([result.resolution, result.baseline.name, result.candidate.name], "comparison-table");
+          grid.createCaption().textContent = "Compatibility and average FPS by preset";
+          for (const tier of ["minimum", "recommended"]) {
+            const row = body.insertRow();
+            column(row, TIERS[tier]);
+            for (const side of ["baseline", "candidate"]) {
+              const entry = game[side].tiers[tier];
+              row.insertCell().append(badge(entry.status, VERDICTS[entry.status]));
+            }
+          }
+          for (const preset of PERFORMANCE_PRESETS) {
+            const row = body.insertRow();
+            column(row, preset);
+            for (const side of ["baseline", "candidate"]) comparisonFps(row.insertCell(), game[side].fpsRows.find((entry) => entry.preset === preset));
+          }
+          const scroll = text("div", "", "comparison-scroll");
+          scroll.tabIndex = 0;
+          scroll.setAttribute("role", "region");
+          scroll.setAttribute("aria-label", game.name + " comparison");
+          scroll.append(grid);
+          section.append(text("p", "Scroll sideways to see both profiles.", "comparison-scroll-hint"));
+          section.append(scroll);
+          output.append(section);
+        }
+        report(status, `Compared ${Math.min(start + 20, games.length)} of ${games.length} saved games.`);
+      }
+    } catch (error) { report(status, error.message + " Select Compare library to retry.", true); }
+    finally {
+      controls.forEach((control) => { control.disabled = false; });
+      output.setAttribute("aria-busy", "false");
+    }
+  });
 }
 
 const BADGES = {
@@ -1016,38 +1647,51 @@ function details(label, content, url) {
 
 const requirementRowId = (key) => "requirement-" + key.replace(":", "-");
 
-function renderCompatibility(data, tiers, entrance = false) {
+function renderCompatibility(data, tiers, status, entrance = false) {
   const {minimum, recommended} = tiers;
   let headline = "Compatibility is unverified";
   let description = "Review the individual checks and source details below.";
   let shortfallTier;
   let tone = "unknown";
-  if (["runs", "playable"].includes(data.status)) {
-    headline = "Meets minimum requirements";
-    description = "All minimum checks pass.";
+  let marker = "?";
+  const matchesAvailable = (tier) => data.game.partial && tier.status === "unknown" &&
+    tier.rows.length > 0 && tier.rows.every((row) => row.status === "pass");
+  if (status === "runs") {
+    headline = "Meets recommended requirements";
+    description = "All minimum and recommended checks pass.";
     tone = "pass";
-    if (data.status === "runs") {
-      headline = "Meets recommended requirements";
-      description = "All minimum and recommended checks pass.";
-    } else if (recommended.status === "fail") {
-      headline = "Meets minimum, below recommended";
-      shortfallTier = "recommended";
-      tone = "mixed";
-    }
-  } else if (data.status === "below") {
+    marker = icon("check");
+  } else if (status === "playable") {
+    const passingTier = minimum.status === "pass" ? "minimum" : "recommended";
+    const otherTier = passingTier === "minimum" ? "recommended" : "minimum";
+    const otherStatus = tiers[otherTier].status;
+    const otherMessage = {
+      fail: "Below " + otherTier + " requirements.",
+      unknown: "Unable to verify " + otherTier + " requirements.",
+      missing: "No " + otherTier + " requirements available.",
+    }[otherStatus];
+    headline = "Playable";
+    description = "1 of 2 requirement tiers passed. Meets " + passingTier + " requirements. " + otherMessage;
+    tone = "pass";
+    marker = icon("check");
+    if (otherStatus === "fail") shortfallTier = otherTier;
+  } else if (status === "below") {
     headline = "Below minimum requirements";
     description = "";
     shortfallTier = "minimum";
     tone = "fail";
-  } else if (minimum.status === "unknown" && data.game.partial && minimum.rows.length &&
-             minimum.rows.every((row) => row.status === "pass")) {
-    headline = "Matches available minimum requirements";
-    description = "All listed minimum checks pass. The catalog has partial requirements.";
+    marker = "×";
+  } else {
+    const availableTiers = Object.keys(TIERS).filter((tier) => matchesAvailable(tiers[tier]));
+    if (availableTiers.length) {
+      description = "All listed " + availableTiers.join(" and ") + " checks pass. The catalog has partial requirements.";
+      tone = "pass";
+    }
   }
   const resultPanel = byId("game-summary");
   resultPanel.className = "panel result-summary " + tone;
   byId("result-title").textContent = headline;
-  byId("result-icon").replaceChildren(tone === "pass" ? icon("check") : {mixed: "!", fail: "×", unknown: "?"}[tone]);
+  byId("result-icon").replaceChildren(marker);
 
   const cards = byId("verdicts");
   cards.replaceChildren();
@@ -1080,9 +1724,8 @@ function renderCompatibility(data, tiers, entrance = false) {
   for (const [key, label] of Object.entries(TIERS)) {
     const tier = tiers[key];
     const card = text("section", "", "panel verdict");
-    const partialMatch = data.game.partial && tier.status === "unknown" && tier.rows.length && tier.rows.every((row) => row.status === "pass");
     const state = tier.status === "missing" && key === "recommended" ? "No recommended requirements available" :
-      (partialMatch ? "Matches available requirements" : VERDICTS[tier.status]);
+      (matchesAvailable(tier) ? "Matches available requirements" : VERDICTS[tier.status]);
     const header = text("div", "", "section-heading");
     header.append(text("h2", label), badge(tier.status, state));
     card.append(header);
@@ -1153,14 +1796,14 @@ const fpsRowId = (resolution, preset) => "fps-" + resolution + "-" + preset.toLo
 const fpsValue = (result) => result.range?.[0] ?? result.fps;
 const fpsLabel = (result) => result.range ? result.range.join("–") : result.fps ?? "—";
 const hasFps = (rows) => rows.some((row) => Number.isFinite(fpsValue(row)));
-function pickPreset(rows) {
+function pickPreset(rows, target = 60) {
   const available = rows.filter((row) => ["measured", "estimated"].includes(row.status) && Number.isFinite(fpsValue(row)));
   available.sort((a, b) => PERFORMANCE_PRESETS.indexOf(b.preset) - PERFORMANCE_PRESETS.indexOf(a.preset));
-  return available.find((row) => fpsValue(row) >= 60) ||
+  return available.find((row) => fpsValue(row) >= target) ||
     available.reduce((best, row) => !best || fpsValue(row) > fpsValue(best) ? row : best, null);
 }
 
-function renderFps(rows, resolution, {initial = false, fullReveal = false, headline = pickPreset(rows)} = {}) {
+function renderFps(rows, resolution, {initial = false, fullReveal = false, target = 60, headline = pickPreset(rows, target)} = {}) {
   const panel = byId("fps-results");
   let table = panel.querySelector("table");
   if (!table) {
@@ -1171,7 +1814,7 @@ function renderFps(rows, resolution, {initial = false, fullReveal = false, headl
     panel.classList.remove("error");
   }
   const body = table.tBodies[0];
-  const ceiling = Math.max(120, ...rows.map((row) => row.range?.[1] ?? row.fps ?? 0));
+  const ceiling = Math.max(120, target, ...rows.map((row) => row.range?.[1] ?? row.fps ?? 0));
   const scale = Math.ceil(ceiling / 60) * 60;
   let tickLabeled = false;
   const play = [];
@@ -1212,10 +1855,12 @@ function renderFps(rows, resolution, {initial = false, fullReveal = false, headl
     const nextTone = track.classList[1];
     fill.style.transform = "scaleX(" + fraction + ")";
     fill.dataset.scale = fraction;
-    tick.style.left = (60 / scale) * 100 + "%";
+    tick.style.left = (target / scale) * 100 + "%";
+    tick.classList.toggle("at-start", target / scale < .15);
+    tick.classList.toggle("at-end", target / scale > .85);
     tick.replaceChildren();
     if (valid && !tickLabeled) {
-      tick.append(text("span", "60 FPS", "fps-tick-label"));
+      tick.append(text("span", target + " FPS", "fps-tick-label"));
       track.classList.add("has-tick-label");
       tickLabeled = true;
     }
@@ -1235,7 +1880,7 @@ function renderFps(rows, resolution, {initial = false, fullReveal = false, headl
         if (fade) fade.finished.then(() => previousFill.remove(), () => previousFill.remove());
         else previousFill.remove();
       }
-      if (fps >= 60) growth?.finished.then(() => {
+      if (fps >= target) growth?.finished.then(() => {
         motion(tick, [{opacity: 0}, {opacity: 1}, {opacity: 0}], "dur-tick");
       }, () => {});
     });
@@ -1259,7 +1904,9 @@ function renderFps(rows, resolution, {initial = false, fullReveal = false, headl
   if (unavailable) panel.append(text("p", unavailable.details, "fps-note"));
 
   const highlight = byId("best-preset");
+  const targetResult = byId("fps-target-result");
   if (!headline) {
+    report(targetResult, "No FPS data for " + resolution + ".");
     highlight.previousFps = undefined;
     highlight.replaceChildren(text("p", "No data · " + resolution, "preset-note"));
     return;
@@ -1277,8 +1924,11 @@ function renderFps(rows, resolution, {initial = false, fullReveal = false, headl
   if (initial && !fullReveal) digits.textContent = formatFps(next);
   else animateNumber(digits, next, {previous, format: formatFps, duration: initial ? "dur-number" : "dur-number-update",
     delay: fullReveal ? motionTime("delay-fps") : 0});
-  highlight.append(text("p", fpsValue(headline) >= 60 ? "Best preset for 60 FPS" :
-    rows.some((row) => row.range?.[1] >= 60) ? "Lower estimates are below 60 FPS" : "No preset reaches 60 FPS", "preset-context"));
+  const meetsTarget = fpsValue(headline) >= target;
+  const message = meetsTarget ? `Best preset for ${target} FPS` :
+    rows.some((row) => row.range?.[1] >= target) ? `Lower estimates are below ${target} FPS` : `No preset reaches ${target} FPS`;
+  highlight.append(text("p", message, "preset-context"));
+  report(targetResult, meetsTarget ? `${headline.preset} reaches ${target} FPS at ${resolution}.` : `${message} at ${resolution}.`);
 }
 const formatFps = (value) => Array.isArray(value) ? value.join("–") : String(value);
 
@@ -1375,10 +2025,32 @@ async function gamePage(key) {
   let sequence = 0;
   let fpsRequest;
   let displayedResolution;
+  let displayedRows;
+  let rowResolution;
   let baseResult;
   const resolution = byId("resolution");
   const fpsResults = byId("fps-results");
   const fpsStatus = byId("fps-status");
+  const targetInput = byId("fps-target");
+  const targetKey = "canirunit.fpsTarget";
+  let target = 60;
+  try {
+    const stored = Number(localStorage.getItem(targetKey));
+    if (Number.isInteger(stored) && stored >= 1 && stored <= 500) target = stored;
+  } catch { /* The target is still usable in this tab. */ }
+  targetInput.value = target;
+  targetInput.addEventListener("keydown", (event) => { if (event.key === "Enter") targetInput.blur(); });
+  targetInput.addEventListener("change", () => {
+    if (!targetInput.validity.valid || !targetInput.value) {
+      targetInput.value = target;
+      report(byId("fps-target-help"), "Enter a whole number from 1 to 500 FPS.", true);
+      return;
+    }
+    target = Number(targetInput.value);
+    report(byId("fps-target-help"), "Choose a target to highlight the highest preset that reaches it.");
+    try { localStorage.setItem(targetKey, target); } catch { /* This tab retains the target. */ }
+    if (displayedRows) renderFps(displayedRows, rowResolution, {target});
+  });
   setupExplanationHelp();
 
   async function reloadFps() {
@@ -1393,7 +2065,9 @@ async function gamePage(key) {
       const rows = original ? original.fpsRows : await call(gameApi(key, "fps") + "?resolution=" +
         encodeURIComponent(selected), {signal: fpsRequest.signal});
       if (captured === sequence) {
-        renderFps(rows, selected, original ? {headline: original.headlineFps} : {});
+        displayedRows = rows;
+        rowResolution = selected;
+        renderFps(rows, selected, {target});
         displayedResolution = hasFps(rows) ? selected : null;
         report(fpsStatus, selected + " · By graphics preset");
       }
@@ -1434,9 +2108,11 @@ async function gamePage(key) {
         data.game.partial && "Partial data", data.game.stale && "Cached " + stamp(data.game.updated)].filter(Boolean).join(" · ")));
     const fullReveal = sessionOnce("verdict:" + data.game.id);
     byId("main").classList.add(fullReveal ? "verdict-entrance" : "verdict-return");
-    renderCompatibility(data, data.tiers, true);
+    renderCompatibility(data, data.tiers, data.status, true);
     byId("game-content").hidden = false;
-    renderFps(data.fpsRows, "1080p", {initial: true, headline: data.headlineFps, fullReveal});
+    displayedRows = data.fpsRows;
+    rowResolution = "1080p";
+    renderFps(displayedRows, rowResolution, {initial: true, target, fullReveal});
     const matchBackdrop = () => {
       const main = byId("main");
       const height = byId("game-summary").getBoundingClientRect().bottom - main.getBoundingClientRect().top;
@@ -1464,7 +2140,7 @@ async function gamePage(key) {
         revealUpdate(output);
         status.classList.add("visually-hidden");
         report(status, "AI performance estimates ready.");
-        if (result.tiers) renderCompatibility({...data, status: result.verdictStatus}, result.tiers);
+        if (result.tiers) renderCompatibility(data, result.tiers, result.verdictStatus);
       } catch (error) {
         status.classList.remove("visually-hidden");
         report(status, error.message, true);
@@ -1606,7 +2282,8 @@ async function settingsPage() {
 
 const page = document.body.dataset.page;
 if (page === "/") home();
-else if (page === "/library") libraryPage();
+else if (page === "/library") { libraryPage(); comparisonPage(); }
+else if (page === "/discover") discoverPage();
 else if (page === "/my-pc") myPc();
 else if (page === "/settings") settingsPage();
 else gamePage(document.body.dataset.game);

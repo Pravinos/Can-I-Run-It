@@ -1,0 +1,47 @@
+{
+  "verified_on": "2026-12-01",
+  "configurations": [
+    {
+      "id": "asus-fa507nv-ds71-ca", "brand": "ASUS", "model": "TUF Gaming A15 (2023)",
+      "sku": "FA507NV-DS71-CA", "region": "Canada", "cpu": "AMD Ryzen 7 7735HS",
+      "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU", "vram_gb": 8, "tgp_w": 140,
+      "ram_gb": 16, "os": "Windows 11 Home",
+      "source_url": "https://www.asus.com/ca-en/laptops/for-gaming/tuf-gaming/asus-tuf-gaming-a15-2023/where-to-buy/"
+    },
+    {
+      "id": "lenovo-83dv00e1ta", "brand": "Lenovo", "model": "LOQ 15IRX9",
+      "sku": "83DV00E1TA", "region": "Thailand", "cpu": "Intel Core i7-13650HX",
+      "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU", "vram_gb": 8, "tgp_w": 115,
+      "ram_gb": 16, "os": "Windows 11 Home",
+      "source_url": "https://psref.lenovo.com/Detail/LOQ/LOQ_15IRX9?M=83DV00E1TA"
+    },
+    {
+      "id": "lenovo-82ws003uus", "brand": "Lenovo", "model": "Legion Pro 7 Gen 8 (16ARX8H)",
+      "sku": "82WS003UUS", "region": "United States", "cpu": "AMD Ryzen 9 7945HX",
+      "gpu": "NVIDIA GeForce RTX 4090 Laptop GPU", "vram_gb": 16, "tgp_w": null,
+      "ram_gb": 32, "os": "Windows 11 Home",
+      "source_url": "https://www.lenovo.com/us/outletus/en/p/82ws003uus"
+    },
+    {
+      "id": "msi-thin-15-b13ve-3030us", "brand": "MSI", "model": "Thin 15",
+      "sku": "B13VE-3030US", "region": "United States", "cpu": "Intel Core i5-13420H",
+      "gpu": "NVIDIA GeForce RTX 4050 Laptop GPU", "vram_gb": 6, "tgp_w": null,
+      "ram_gb": 16, "os": "Windows 11 Home",
+      "source_url": "https://storage-asset.msi.com/excelSku/us/nb/Thin%2015%20B13VE-3030US.pdf"
+    },
+    {
+      "id": "msi-thin-15-b13ve-2678us", "brand": "MSI", "model": "Thin 15",
+      "sku": "B13VE-2678US", "region": "United States", "cpu": "Intel Core i7-13620H",
+      "gpu": "NVIDIA GeForce RTX 4050 Laptop GPU", "vram_gb": 6, "tgp_w": null,
+      "ram_gb": 16, "os": "Windows 11 Home",
+      "source_url": "https://storage-asset.msi.com/excelSku/us/nb/Thin%2015%20B13VE-2678US.pdf"
+    },
+    {
+      "id": "msi-thin-15-b13ve-2023us", "brand": "MSI", "model": "Thin 15",
+      "sku": "B13VE-2023US", "region": "United States", "cpu": "Intel Core i7-12650H",
+      "gpu": "NVIDIA GeForce RTX 4050 Laptop GPU", "vram_gb": 6, "tgp_w": null,
+      "ram_gb": 16, "os": "Windows 11 Pro",
+      "source_url": "https://storage-asset.msi.com/excelSku/us/nb/Thin%2015%20B13VE-2023US.pdf"
+    }
+  ]
+}
