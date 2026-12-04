@@ -9,27 +9,8 @@ const {chromium} = require('playwright');
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(base + '/');
-    await page.getByRole('link', {name: 'Discover games'}).click();
-    await page.getByRole('button', {name: 'Find games'}).click();
-    await page.locator('#discover-games li').first().waitFor();
-    assert.match(await page.locator('#discover-status').textContent(), /matching/);
-    const initialCount = await page.locator('#discover-games li').count();
-    await page.getByRole('button', {name: 'Check more games'}).click();
-    await page.waitForFunction(count => document.querySelectorAll('#discover-games li').length > count, initialCount);
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({path: '.smoke/features-discovery-desktop.png'});
-    await page.getByLabel('Game title (optional)').fill('Not a title 012345');
-    await page.getByRole('button', {name: 'Find games'}).click();
-    await page.getByText('No games match these filters.').waitFor();
-    await page.getByLabel('Game title (optional)').clear();
-    await page.getByRole('button', {name: 'Find games'}).click();
-    await page.locator('#discover-games li').first().waitFor();
-    await page.setViewportSize({width: 390, height: 844});
-    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({path: '.smoke/features-discovery-mobile.png'});
-
-    await page.setViewportSize({width: 1280, height: 900});
+    assert.equal(await page.getByRole('link', {name: 'Discover games'}).count(), 0);
+    assert.equal((await page.request.get(base + '/discover')).status(), 404);
     await page.goto(base + '/library');
     await page.emulateMedia({reducedMotion: 'no-preference'});
     await page.route('**/api/steam-installed', async (route) => {
@@ -97,6 +78,6 @@ const {chromium} = require('playwright');
     await page.getByText('No preset reaches 144 FPS at 4K.').waitFor();
     await page.locator('#fps-panel').screenshot({path: '.smoke/features-fps-desktop.png'});
     assert.deepEqual(errors, []);
-    console.log('Discovery pagination, selective Steam import, library filters and sorting, custom FPS persistence and mobile checks passed.');
+    console.log('Selective Steam import, library filters and sorting, custom FPS persistence and mobile checks passed.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -974,13 +974,6 @@ body { overflow-x: clip; }
 .comparison-table td { width: 40%; }
 .comparison-table td > strong { display: block; margin-bottom: 8px; }
 .comparison-table details { margin-top: 8px; }
-.discovery-callout { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; }
-.discovery-callout p { margin: 4px 0 0; }
-#discover-results-heading { margin-bottom: 6px; }
-#discover-games { margin-top: 16px; }
-#discover-games .game-card { height: 100%; }
-#discover-games small { line-height: 1.5; }
-#discover-form > p { margin-top: 16px; }
 .library-filters { min-inline-size: 0; margin: 0; }
 .library-filters .form-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 0; }
 #library-fps-help { margin-top: 12px; color: var(--muted); }
@@ -1018,8 +1011,6 @@ body { overflow-x: clip; }
 }
 @media (max-width: 640px) {
   .fps-target-control { margin-inline: 16px; }
-  #discover-form .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #discover-form label:first-child, #discover-form label:last-child { grid-column: 1 / -1; }
   .feature-panel .profile-editor { grid-template-columns: minmax(0, 1fr); justify-items: start; }
   .comparison-builds { grid-template-columns: minmax(0, 1fr); }
   .profile-editor label { width: 100%; }
@@ -1056,3 +1047,55 @@ details[open] > summary::before { transform: rotate(45deg); }
   .button:active, button:enabled:active, nav a:active, a.game-card:active, .segmented label:active span { scale: none; }
   :is(.requirements, .fps-table) tr:target { animation: none; background-color: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
 }
+
+
+.comparison-panel { position: relative; overflow: hidden; background: radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 55%), var(--panel); }
+.comparison-panel .feature-header { padding-bottom: 20px; border-bottom: 1px solid var(--border); }
+.comparison-panel #comparison-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: end; }
+.comparison-panel #comparison-form .form-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 110px; gap: 12px; }
+.comparison-panel .feature-toolbar { margin: 0; padding-bottom: 1px; }
+.comparison-builds .saved-profile { position: relative; min-width: 0; border-top: 2px solid color-mix(in srgb, var(--muted) 55%, var(--border)); background: color-mix(in srgb, var(--bg) 70%, transparent); }
+.comparison-builds .saved-profile:last-child { border-top-color: var(--accent); }
+.comparison-builds .saved-profile:last-child .comparison-role { color: var(--accent); }
+.comparison-builds h3 { font-size: 18px; letter-spacing: -.02em; }
+.comparison-specs { display: grid; gap: 4px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; margin-top: 12px; }
+.comparison-builds details { margin-top: 12px; font-size: 12px; color: var(--muted); }
+.comparison-builds details summary { cursor: pointer; }
+.comparison-builds details p { margin-top: 8px; }
+.comparison-navigation { display: flex; align-items: center; gap: 8px; margin-top: 24px; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); }
+.comparison-navigation > button { flex: 0 0 40px; min-height: 40px; padding: 8px; border-radius: 10px; }
+.comparison-tabs { display: flex; gap: 6px; overflow-x: auto; min-width: 0; flex: 1; padding: 4px; scrollbar-width: none; }
+.comparison-tabs::-webkit-scrollbar { display: none; }
+.comparison-tab { display: block; text-align: left; flex: 0 0 auto; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: transparent; border: 1px solid transparent; border-radius: 9px; color: var(--muted); transition: background 180ms ease, color 180ms ease, box-shadow 180ms ease; }
+.comparison-tab:hover { background: var(--panel); color: var(--text); }
+.comparison-tab[aria-selected="true"] { background: var(--accent); color: var(--bg); border-color: var(--accent); box-shadow: 0 3px 14px color-mix(in srgb, var(--accent) 22%, transparent); }
+.comparison-game { margin-top: 20px; padding: 20px; border: 1px solid var(--border); border-radius: 14px; background: color-mix(in srgb, var(--bg) 35%, transparent); }
+.comparison-game h3 { margin: 0; font-size: 20px; line-height: 1.4; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.comparison-game h3 a { color: var(--text); text-decoration: none; }
+.comparison-game h3 a:hover { color: var(--accent); }
+.comparison-scroll { overflow-y: hidden; }
+.comparison-table caption { color: var(--muted); font-size: 13px; }
+.comparison-table th, .comparison-table td { padding: 12px; }
+.comparison-table thead { background: color-mix(in srgb, var(--accent) 5%, var(--bg)); }
+.comparison-table thead th { font-size: 12px; color: var(--muted); }
+.comparison-table tbody th { font-size: 13px; white-space: nowrap; min-width: 115px; }
+.comparison-table tbody tr:last-child > * { border-bottom: 0; }
+.comparison-table td > strong { display: inline-block; font-size: 19px; margin: 0 8px 4px 0; letter-spacing: -.03em; }
+.comparison-table td > .badge { vertical-align: middle; }
+.comparison-table details { font-size: 11px; color: var(--muted); margin-top: 4px; }
+.comparison-skeleton { display: grid; gap: 22px; }
+.comparison-skeleton-rows { border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+.comparison-skeleton-rows > div { display: grid; grid-template-columns: 1fr 2fr 2fr; gap: 20px; padding: 20px 0; }
+@media (max-width: 800px) {
+  .comparison-panel #comparison-form { grid-template-columns: minmax(0, 1fr); }
+  .comparison-panel .feature-toolbar { margin-top: 0; }
+}
+@media (max-width: 540px) {
+  .comparison-panel #comparison-form .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .comparison-game { padding: 14px; }
+  .comparison-game h3 { font-size: 17px; }
+  .comparison-tab { max-width: 200px; }
+  .comparison-navigation { gap: 2px; padding: 4px; }
+  .comparison-skeleton .skeleton-chips { flex-wrap: nowrap; overflow: hidden; }
+}
+@media (prefers-reduced-motion: reduce) { .comparison-tab { transition: none; } }

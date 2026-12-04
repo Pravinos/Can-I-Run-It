@@ -237,7 +237,15 @@ class Providers:
 
     async def get(self, url, params=None):
         try:
-            response = await self.client.get(url, params=params)
+            if url.startswith(FPSHQ + "/"):
+                # Hardware searches and uncached forecasts can take over 15 seconds.
+                timeout = httpx.Timeout(25, connect=5)
+                try:
+                    response = await self.client.get(url, params=params, timeout=timeout)
+                except (httpx.TimeoutException, httpx.ConnectError):
+                    response = await self.client.get(url, params=params, timeout=timeout)
+            else:
+                response = await self.client.get(url, params=params)
             response.raise_for_status()
             return response.json()
         except (httpx.HTTPError, ValueError) as error:
@@ -483,8 +491,14 @@ class Providers:
         cpu_slug = None
         if game_slug and gpu_slug and cpu_identity(cpu):
             try:
-                cpu_slug = _matching_slug(await self._search(cpu_identity(cpu), "cpu"),
-                                          lambda item: cpu_identity(_item_name(item)) == cpu_identity(cpu))
+                wanted_cpu = cpu_identity(cpu)
+                cpu_items = await self._search(wanted_cpu, "cpu")
+                cpu_slug = _matching_slug(cpu_items, lambda item: cpu_identity(_item_name(item)) == wanted_cpu)
+                # Intel model searches require the separator used in the provider catalog.
+                alternate = re.sub(r"\b(i[3579]) (\d)", r"\1-\2", wanted_cpu)
+                if not cpu_slug and alternate != wanted_cpu:
+                    cpu_slug = _matching_slug(await self._search(alternate, "cpu"),
+                                              lambda item: cpu_identity(_item_name(item)) == wanted_cpu)
             except ProviderError:
                 pass
         return game_slug, gpu_slug, cpu_slug
@@ -528,26 +542,30 @@ class Providers:
         bench, _ = self.storage.get("data", "benchmarks")
         measured = measured_rows(bench or self.benchmark_snapshot, game, gpu, resolution, profile.get("cpu"))
         slugs = (None, None, None)
+        lookup_failed = False
         if len(measured) < len(PRESETS) and gpu:
             try:
                 slugs = await self._fps_slugs(game, gpu, profile.get("cpu"))
             except ProviderError:
-                pass
+                lookup_failed = True
 
         async def row(preset):
             result = measured.get(preset)
+            forecast_failed = lookup_failed
             if result is None and all(slugs[:2]):
                 try:
                     result = await self._fpshq(slugs, resolution, preset)
                 except ProviderError:
-                    pass
+                    forecast_failed = True
             if result is None:
                 result = csv_fps(game.get("row"), gpu, resolution, preset)
             if result is None:
                 if not gpu:
                     reason = "Select an evaluation GPU in My PC."
+                elif forecast_failed:
+                    reason = "The FPS provider could not complete this lookup. Retry to check again."
                 else:
-                    reason = "No comparable benchmark or forecast for this GPU and setting."
+                    reason = "No comparable benchmark or forecast for " + gpu.get("name", "this GPU") + " at this setting."
                 result = {"status": "unavailable", "details": reason}
             return {"preset": preset, **result}
         return await asyncio.gather(*(row(preset) for preset in PRESETS))

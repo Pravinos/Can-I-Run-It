@@ -286,7 +286,6 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
 
     @app.get("/")
     @app.get("/library")
-    @app.get("/discover")
     @app.get("/my-pc")
     @app.get("/settings")
     @app.get("/games/{key}")

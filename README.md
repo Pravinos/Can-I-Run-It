@@ -2,7 +2,7 @@
 
 Check whether your Windows PC meets a game's minimum and recommended requirements, and see what frame rates to expect at different graphics settings when performance data is available. The app runs on your PC and opens in your browser. You can check your current setup or try a different CPU, GPU or RAM capacity before upgrading.
 
-![Games screen with animated search hints, a PC summary, and recent game cards with compatibility and FPS badges](docs/screenshots/games.png)
+![Games screen with title search, the selected PC summary, recent searches, and Steam charts](docs/screenshots/games.png)
 
 ## Get started on Windows
 
@@ -37,7 +37,7 @@ If PowerShell blocks the launcher script, start the server directly and open the
 <details>
 <summary>See the My PC screen</summary>
 
-![My PC screen showing the detected CPU, GPU, RAM, and Windows version, with install drive selection and hardware override controls](docs/screenshots/my-pc.png)
+![My PC screen with the setup used for game checks, detected hardware, and install drive selection](docs/screenshots/my-pc.png)
 
 </details>
 
@@ -57,7 +57,7 @@ The app scans the Windows PC running the server. Automatic GPU selection starts 
 
 Save a game from its results page using **Add to library**. The bookmark button changes to **Remove from library**, with a brief animation and confirmation message. Open **My Library** from the navigation to see your saved games together.
 
-![My Library showing Clair Obscur: Expedition 33, Hades II, and PUBG with Steam artwork, compatibility and estimated FPS badges, and remove buttons](docs/screenshots/my-library.png)
+![My Library with compatibility, disk-space and FPS filters, sorting, and saved game cards](docs/screenshots/my-library.png)
 
 - Open any card to revisit its full requirements and FPS results using your current hardware settings.
 - Cards show **RUNS**, **PLAYABLE**, or **BELOW MIN**; available FPS values are for 1080p, with **≈** identifying estimates. **PARTIAL DATA**, **UNVERIFIED**, and **UNAVAILABLE** distinguish incomplete requirements from unresolved checks and missing data.
@@ -74,19 +74,28 @@ In **My PC**, save your hardware settings, then enter a name under **Saved PC pr
 
 You can rename or delete profiles, or select **Load overrides** to restore their CPU, GPU, RAM override, and drive settings on this PC. When no RAM override was saved, loading uses detected RAM. Windows details still come from this PC; it does not change the stored snapshot.
 
-In **My Library**, select two profiles under **Compare PC profiles**, choose a resolution, and select **Compare library**. Each saved game shows minimum and recommended compatibility and Low, Medium, High, and Ultra FPS side by side. Measured and estimated results retain their source labels, CPU-match information, ranges, and model caps. Missing data stays unavailable. Snapshot dates and captured free space are shown; FPS from different sources or benchmark CPUs should not be read as a controlled upgrade measurement.
+In **My Library**, select two profiles under **Compare PC profiles**, choose a resolution, and select **Compare library**. Select a game in the horizontal tabs, or use the previous and next arrows. Each saved game shows minimum and recommended compatibility and Low, Medium, High, and Ultra FPS side by side. Measured and estimated results retain their source labels, CPU-match information, ranges, and model caps. Missing data stays unavailable. Expand **Snapshot details** for the saved date, Windows version, and captured free space. Use the Left and Right arrow keys, Home, or End while focused on a game tab. Loading skeletons appear while results arrive, and game changes use a subtle transition that respects reduced-motion settings. FPS from different sources or benchmark CPUs can vary independently of the hardware change.
+
+![PC profile comparison with horizontal game tabs, separate hardware cards, and compatibility and FPS results](docs/screenshots/profile-comparison.png)
+
+<details>
+<summary>See the comparison on mobile</summary>
+
+![Mobile profile comparison with scrollable game tabs and a horizontally scrollable results table](docs/screenshots/profile-comparison-mobile.png)
+
+</details>
+
+![Saved PC profiles with laptop and desktop profiles and their available actions](docs/screenshots/pc-profiles.png)
 
 In **My PC → Saved PC profiles → Add a gaming laptop**, choose **Online catalog · Notebookcheck**, enter a model such as **MSI Cyborg 15 A13VF**, and select **Search laptops**. Select a result to load its specifications, confirm the listed CPU/GPU configuration, adjust installed RAM and Windows if needed, and select **Create laptop profile**. Available install space is optional and stays unknown when blank; advertised SSD capacity is not free space.
 
-Select **Use for game checks** on the saved laptop to use its complete snapshot throughout Games, Discover, and My Library. **Use this PC** returns to the host's saved hardware settings. Rescanning does not replace an active laptop. Deleting the active laptop returns checks to this PC. Laptop profiles also work in side-by-side comparisons, and saving the current profile while a laptop is active preserves its laptop metadata.
+Select **Use for game checks** on the saved laptop to use its complete snapshot throughout Games and My Library. **Use this PC** returns to the host's saved hardware settings. Rescanning does not replace an active laptop. Deleting the active laptop returns checks to this PC. Laptop profiles also work in side-by-side comparisons, and saving the current profile while a laptop is active preserves its laptop metadata.
 
 Online search uses [Notebookcheck's public laptop catalog](https://www.notebookcheck.net/Laptop-Search.8223.0.html), with **no account or API key**. Coverage is limited to its listings, and a listed configuration may differ from your regional SKU or upgraded hardware. The review shows the source link and retrieval time. Search results and loaded specs are cached locally; previously retrieved data remains available offline or during an outage and is labeled accordingly. Saved profiles keep their own copy. This is a public website integration, so upstream layout changes or access restrictions can temporarily interrupt live search.
 
-**Starter catalog ? Offline** remains available with six manufacturer-verified ASUS, Lenovo and MSI configurations. Mobile GPUs remain distinct from desktop GPUs; unknown capabilities stay unverified and desktop-only FPS estimates are not substituted. GPU power limits are retained when documented, but do not imply that a benchmark was measured at the same power. See [catalog maintenance](docs/laptop-catalog.md) for the online provider and offline catalog details.
+**Starter catalog - Offline** remains available with six manufacturer-verified ASUS, Lenovo and MSI configurations. Mobile GPUs remain distinct from desktop GPUs; unknown capabilities stay unverified and desktop-only FPS estimates are not substituted. GPU power limits are retained when documented, but do not imply that a benchmark was measured at the same power. See [catalog maintenance](docs/laptop-catalog.md) for the online provider and offline catalog details.
 
 ## Search and interface
-
-Select **Discover games** on the Games page to find local catalog titles that match the hardware selected in **My PC**. Choose minimum or recommended requirements, optionally narrow by title, and set a resolution, preset, and FPS floor. Partial requirements are labeled. The FPS filter uses local reference estimates and skips titles without an estimate. Select **Check more games** to continue through the catalog.
 
 Press **/** to focus search, type a title, then use **↑ / ↓** and **Enter** to open a suggestion. **Escape** closes the suggestions. Pasting a Steam store link displays a detected-link badge and changes the action to **Check this game**.
 
@@ -105,9 +114,9 @@ The dark interface includes artwork-backed game pages, hover lighting on game ca
 
 ## How to read your results
 
-In this example, Cyberpunk 2077 meets all minimum requirements on a Ryzen 5 5600 and GeForce GTX 1660 SUPER. Both the CPU and GPU fall below the recommended tier.
+The results page shows the selected setup alongside the game's minimum and recommended requirements. The screenshots below use It Takes Two, a Ryzen 5 5600, and a GeForce GTX 1660 SUPER.
 
-![Earlier Cyberpunk 2077 results screen showing the Ryzen 5 5600 and GTX 1660 SUPER comparison](docs/screenshots/game-results.png)
+![Current It Takes Two results page with the Ryzen 5 5600 and GTX 1660 SUPER setup](docs/screenshots/game-results.png)
 
 **Requirements** compares your PC with the game's minimum and recommended specs for CPU, GPU, RAM, OS, and storage. GPU checks include listed video memory, and storage checks use the install drive you selected. Graphics APIs and additional notes are outside the compatibility verdict.
 
@@ -117,7 +126,9 @@ In this example, Cyberpunk 2077 meets all minimum requirements on a Ryzen 5 5600
 
 **Expected FPS** shows average frames per second (FPS) for Low, Medium, High, and Ultra at the selected resolution. **Measured** results come from a matching GPU benchmark. A visible CPU label distinguishes matching CPUs, different CPUs, and unknown CPU matches; a different CPU can materially change your FPS. **Estimated** results come from a reference value or forecast. **Unavailable** means the app has no usable result for that combination. Expand a source to see its benchmark settings or estimate details, including 1% low FPS when available.
 
-![Cyberpunk 2077 at 1080p with estimated FPS for Low, Medium, High, and Ultra and a 60 FPS reference marker](docs/screenshots/expected-fps.png)
+![It Takes Two at 1080p with estimated FPS by graphics preset and a target FPS marker](docs/screenshots/expected-fps.png)
+
+Online forecasts use the selected profile's GPU and CPU when the provider can match both models. Laptop profiles use their mobile GPU identity. Provider requests allow for slow responses and retry once after a connection timeout. If a lookup still fails, select **Retry FPS lookup** to request fresh results for the current resolution.
 
 The on-screen guide marks 60 FPS or higher as **smooth**, 30–59 FPS as **playable**, and under 30 FPS as **choppy**. **Target FPS** defaults to 60 and accepts any whole number from 1 to 500. The graph marker and preset recommendation follow that target at the selected resolution, using the lower end of FPS ranges. The browser remembers the target across games. Actual FPS can vary with game settings and system conditions.
 
@@ -131,9 +142,9 @@ Add `-NoBrowser` to either command to skip opening the browser automatically. Th
 
 With a Groq API key, select **Explain results** on a game page for a compatibility summary, an AI-estimated FPS grid, and a suggested starting preset when available. The grid covers Low, Medium, High, and Ultra at 1080p, 1440p, and 4K. Groq estimates average FPS using the game, your selected hardware, and compatibility details. The app's FPS data and publisher frame-rate targets are excluded from the request. Estimates assume native resolution with ray tracing, upscaling, and frame generation off. The API key stays on the server.
 
-![AI explanation with a compatibility summary, a suggested 1080p Low starting preset, and estimated FPS ranges by resolution and preset](docs/screenshots/ai-explanation.png)
+![Current AI explanation for It Takes Two with a suggested 1080p High starting preset and FPS ranges by resolution](docs/screenshots/ai-explanation.png)
 
-The AI screenshot is a retained example from an earlier capture; the other screenshots show the updated app. Results depend on the selected hardware and available data.
+Screenshots were refreshed on 4 December 2026 using the running app and its saved profiles. Results depend on the selected hardware and available data.
 
 Create a `.env` file next to `launch.ps1` using [.env.example](.env.example) as a template. Replace the placeholder with your key:
 

@@ -941,3 +941,62 @@ def test_multiple_windows_build_requirements():
     assert evaluate(tier, {**PROFILE, "build": "22000"}, {})["status"] == "fail"
     assert evaluate(tier, {**PROFILE, "build": "22621"}, {})["status"] == "pass"
     assert evaluate(tier, {**PROFILE, "os": "Windows 10", "build": "19041"}, {})["status"] == "pass"
+
+def test_laptop_fps_matches_intel_provider_search_spelling(tmp_path):
+    import asyncio
+
+    requests = []
+
+    def handler(request):
+        params = request.url.params
+        if request.url.path.endswith("/search"):
+            items = {
+                "game": [{"name": "It Takes Two", "slug": "it-takes-two"}],
+                "gpu": [{"name": "GeForce RTX 4060 Laptop", "slug": "geforce-rtx-4060-laptop"}],
+                "cpu": ([{"name": "Core i7-13620H", "slug": "core-i7-13620h"}]
+                        if params["q"] == "i7-13620h" else []),
+            }
+            return httpx.Response(200, json={"results": items[params["type"]]})
+        requests.append(dict(params))
+        return httpx.Response(200, json={"ok": True, "game": {"slug": params["game"]},
+            "gpu": {"slug": params["gpu"]}, "cpu": {"slug": params["cpu"]},
+            "resolution": params["res"], "preset": params["preset"],
+            "source": "prediction", "basis": "model", "fps": 80, "fps_range": [60, 100]})
+
+    async def lookup():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as session:
+            store = Storage(tmp_path / "fps.sqlite3")
+            store.initialize()
+            provider = Providers(store, session, {})
+            profile = {"cpu": "Intel Core i7-13620H",
+                       "gpu": {"name": "NVIDIA GeForce RTX 4060 Laptop GPU", "vram": 8 * GIB}}
+            return await provider.fps({"id": "1426210", "name": "It Takes Two"}, profile, "1080p")
+
+    rows = asyncio.run(lookup())
+    assert len(rows) == 4 and all(row["status"] == "estimated" for row in rows)
+    assert all(row["range"] == [60, 100] for row in rows)
+    assert len(requests) == 4
+    assert all(request["gpu"] == "geforce-rtx-4060-laptop" and
+               request["cpu"] == "core-i7-13620h" for request in requests)
+
+def test_fpshq_slow_lookup_timeout_and_transient_retry(tmp_path):
+    import asyncio
+
+    attempts = []
+
+    def handler(request):
+        attempts.append(request)
+        assert request.extensions["timeout"]["read"] == 25
+        if len(attempts) == 1:
+            raise httpx.ReadTimeout("Temporary slow response", request=request)
+        return httpx.Response(200, json={"results": []})
+
+    async def lookup():
+        store = Storage(tmp_path / "retry.sqlite3")
+        store.initialize()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=5) as session:
+            provider = Providers(store, session, {})
+            return await provider._search("rtx 4060 laptop", "gpu")
+
+    assert asyncio.run(lookup()) == []
+    assert len(attempts) == 2

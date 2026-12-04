@@ -537,53 +537,6 @@ function steamImport(refreshLibrary) {
   });
 }
 
-function discoverPage() {
-  const form = byId("discover-form");
-  const more = byId("discover-more");
-  const list = byId("discover-games");
-  const status = byId("discover-status");
-  const submit = form.querySelector("button");
-  let criteria;
-  let offset = null;
-  let scanned = 0;
-  let games = [];
-
-  async function search(append = false) {
-    if (submit.disabled || append && offset === null) return;
-    submit.disabled = more.disabled = true;
-    list.setAttribute("aria-busy", "true");
-    if (!append) {
-      criteria = new URLSearchParams(new FormData(form));
-      if (!criteria.get("target")) criteria.delete("target");
-      games = [];
-      scanned = 0;
-      offset = null;
-      list.replaceChildren();
-      list.hidden = more.hidden = true;
-    }
-    report(status, "Checking the catalog…");
-    try {
-      criteria.set("offset", append ? offset : 0);
-      const result = await call("/api/discover?" + criteria);
-      games.push(...result.games);
-      scanned += result.scanned;
-      offset = result.next;
-      renderGameCards(list, games, (game) => [game.year, game.partial ? "Matches available requirements" : "Meets selected requirements",
-        game.fps ? `≈ ${fpsLabel(game.fps)} FPS · ${criteria.get("resolution")} ${criteria.get("preset")}` : "FPS unavailable"].filter(Boolean).join(" · "));
-      report(status, games.length ? `${games.length} matching ${games.length === 1 ? "game" : "games"} · ${scanned} checked.` :
-        offset === null ? "No games match these filters." : `No matches in the first ${scanned} checked. You can check more games.`);
-      if (offset === null && append && document.activeElement === more) submit.focus();
-      more.hidden = offset === null;
-    } catch (error) { report(status, error.message + " Try again.", true); }
-    finally {
-      submit.disabled = more.disabled = false;
-      list.setAttribute("aria-busy", "false");
-    }
-  }
-  form.addEventListener("submit", (event) => { event.preventDefault(); search(); });
-  more.addEventListener("click", () => search(true));
-}
-
 function setupGameLibrary(key) {
   const button = byId("game-library-action");
   const label = button.querySelector("span");
@@ -1506,6 +1459,27 @@ function comparisonFps(container, result) {
   container.append(details(result.source || "Source details", result.details || "", result.url));
 }
 
+function comparisonSkeleton() {
+  const preview = text("div", "", "comparison-skeleton");
+  preview.setAttribute("aria-hidden", "true");
+  const builds = text("div", "", "comparison-builds");
+  for (let index = 0; index < 2; index++) {
+    const card = text("div", "", "saved-profile skeleton-stack");
+    card.append(skeleton("short"), skeleton("heading medium"), skeleton("long"), skeleton("wide"));
+    builds.append(card);
+  }
+  const tabs = text("div", "", "skeleton-chips");
+  tabs.append(skeleton("label"), skeleton("label"), skeleton("label"));
+  const rows = text("div", "", "comparison-skeleton-rows");
+  for (let index = 0; index < 6; index++) {
+    const row = text("div");
+    row.append(skeleton("medium"), skeleton("wide"), skeleton("wide"));
+    rows.append(row);
+  }
+  preview.append(builds, tabs, rows);
+  return preview;
+}
+
 async function comparisonPage() {
   const form = byId("comparison-form");
   const baseline = byId("comparison-baseline");
@@ -1513,6 +1487,7 @@ async function comparisonPage() {
   const button = form.querySelector("button");
   const status = byId("comparison-status");
   const output = byId("comparison-results");
+  output.append(comparisonSkeleton());
   try {
     const {profiles} = await call("/api/profiles");
     for (const item of profiles) {
@@ -1525,6 +1500,7 @@ async function comparisonPage() {
     form.hidden = false;
     report(status, "Choose two profiles to compare your saved games.");
   } catch (error) { report(status, error.message + " Reload the page to retry.", true); return; }
+  finally { output.replaceChildren(); }
   form.addEventListener("change", () => {
     output.replaceChildren();
     report(status, "Select Compare library to update the results.");
@@ -1536,30 +1512,100 @@ async function comparisonPage() {
     controls.forEach((control) => { control.disabled = true; });
     output.replaceChildren();
     output.setAttribute("aria-busy", "true");
+    busyButton(button, "Comparing");
+    const preview = comparisonSkeleton();
+    output.append(preview);
     report(status, "Comparing library…");
     try {
       const {games} = await call("/api/library");
       if (!games.length) { report(status, "Add games to My Library to compare them."); return; }
+      const navigation = text("div", "", "comparison-navigation");
+      const previous = text("button", "\u2190", "secondary");
+      previous.type = "button";
+      previous.setAttribute("aria-label", "Previous game");
+      const next = text("button", "\u2192", "secondary");
+      next.type = "button";
+      next.setAttribute("aria-label", "Next game");
+      const tabs = text("div", "", "comparison-tabs");
+      tabs.setAttribute("role", "tablist");
+      tabs.setAttribute("aria-label", "Game comparisons");
+      const panels = text("div");
+      const entries = [];
+      let selected = 0;
+      function selectGame(index, focus = false) {
+        const changed = selected !== index;
+        selected = index;
+        entries.forEach(({tab, panel}, position) => {
+          const active = position === index;
+          tab.setAttribute("aria-selected", String(active));
+          tab.tabIndex = active ? 0 : -1;
+          panel.hidden = !active;
+        });
+        if (changed) motion(entries[index].panel,
+          [{opacity: 0, transform: "translateY(8px)"}, {opacity: 1, transform: "translateY(0)"}], "dur-enter");
+        previous.disabled = index === 0;
+        next.disabled = index === entries.length - 1;
+        if (focus) entries[index].tab.focus({preventScroll: true});
+        const tab = entries[index].tab;
+        tabs.scrollTo({left: tab.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2, behavior: reducedMotion.matches ? "instant" : "smooth"});
+      }
+      previous.addEventListener("click", () => selectGame(selected - 1));
+      next.addEventListener("click", () => selectGame(selected + 1));
+      tabs.addEventListener("keydown", (event) => {
+        let index = selected;
+        if (event.key === "ArrowRight") index = (selected + 1) % entries.length;
+        else if (event.key === "ArrowLeft") index = (selected - 1 + entries.length) % entries.length;
+        else if (event.key === "Home") index = 0;
+        else if (event.key === "End") index = entries.length - 1;
+        else return;
+        event.preventDefault();
+        selectGame(index, true);
+      });
+      navigation.append(previous, tabs, next);
       for (let start = 0; start < games.length; start += 20) {
         const result = await call("/api/comparison", jsonRequest("POST", {
           baseline: baseline.value, candidate: candidate.value,
           resolution: byId("comparison-resolution").value, appIds: games.slice(start, start + 20).map((game) => game.id),
         }));
         if (start === 0) {
+          preview.remove();
           const builds = text("div", "", "comparison-builds");
           for (const [label, snapshot] of [["Baseline", result.baseline], ["Candidate", result.candidate]]) {
             const build = text("article", "", "saved-profile");
-            build.append(text("p", label, "comparison-role"), text("h3", snapshot.name), text("p", profileDescription(snapshot)));
+            build.append(text("p", label, "comparison-role"), text("h3", snapshot.name));
+            const specs = text("div", "", "comparison-specs");
+            specs.append(text("span", snapshot.profile.cpu || "CPU unknown"),
+              text("span", snapshot.profile.gpu?.name || "GPU unknown"),
+              text("span", gib(snapshot.profile.ram) + " RAM"));
+            build.append(specs, details("Snapshot details", profileDescription(snapshot)));
+
             builds.append(build);
           }
-          output.append(builds, text("p", "Differences can reflect benchmark CPUs or data sources. Disk space comes from each saved snapshot.", "comparison-note"));
+          output.append(builds, text("p", "Differences can reflect benchmark CPUs or data sources. Disk space comes from each saved snapshot.", "comparison-note"), navigation, panels);
         }
         for (const game of result.games) {
           const section = text("section", "", "comparison-game");
+          const name = game.name || games.find((item) => item.id === game.id)?.name || game.id;
+          const index = entries.length;
+          const tab = text("button", name, "comparison-tab");
+          tab.title = name;
+          tab.type = "button";
+          tab.id = "comparison-tab-" + index;
+          tab.setAttribute("role", "tab");
+          tab.setAttribute("aria-controls", "comparison-panel-" + index);
+          section.id = "comparison-panel-" + index;
+          section.setAttribute("role", "tabpanel");
+          section.setAttribute("aria-labelledby", tab.id);
+          section.tabIndex = 0;
+          tab.addEventListener("click", () => selectGame(index));
+          entries.push({tab, panel: section});
+          tabs.append(tab);
+          panels.append(section);
+          selectGame(selected);
           const heading = text("h3");
-          heading.append(link(game.name || games.find((item) => item.id === game.id)?.name || game.id, gameUrl(game.id)));
+          heading.append(link(name, gameUrl(game.id)));
           section.append(heading);
-          if (game.error) { section.append(text("p", game.error)); output.append(section); continue; }
+          if (game.error) { section.append(text("p", game.error)); continue; }
           if (game.partial) section.append(text("p", "Partial requirements: verdicts cover available requirements only."));
           const [grid, body] = table([result.resolution, result.baseline.name, result.candidate.name], "comparison-table");
           grid.createCaption().textContent = "Compatibility and average FPS by preset";
@@ -1583,12 +1629,14 @@ async function comparisonPage() {
           scroll.append(grid);
           section.append(text("p", "Scroll sideways to see both profiles.", "comparison-scroll-hint"));
           section.append(scroll);
-          output.append(section);
+
         }
         report(status, `Compared ${Math.min(start + 20, games.length)} of ${games.length} saved games.`);
       }
     } catch (error) { report(status, error.message + " Select Compare library to retry.", true); }
     finally {
+      preview.remove();
+      busyButton(button);
       controls.forEach((control) => { control.disabled = false; });
       output.setAttribute("aria-busy", "false");
     }
@@ -2053,18 +2101,21 @@ async function gamePage(key) {
   });
   setupExplanationHelp();
 
-  async function reloadFps() {
+  byId("fps-retry").addEventListener("click", () => reloadFps(true));
+  async function reloadFps(force = false) {
     fpsRequest?.abort();
     fpsRequest = new AbortController();
     const captured = ++sequence;
     const selected = resolution.querySelector(":checked").value;
+    byId("fps-retry").hidden = true;
     fpsResults.setAttribute("aria-busy", "true");
     report(fpsStatus, "Loading " + selected + "…" + (displayedResolution ? " Showing " + displayedResolution + "." : ""));
     try {
-      const original = selected === "1080p" && baseResult;
+      const original = force !== true && selected === "1080p" && baseResult;
       const rows = original ? original.fpsRows : await call(gameApi(key, "fps") + "?resolution=" +
         encodeURIComponent(selected), {signal: fpsRequest.signal});
       if (captured === sequence) {
+        byId("fps-retry").hidden = hasFps(rows);
         displayedRows = rows;
         rowResolution = selected;
         renderFps(rows, selected, {target});
@@ -2073,6 +2124,7 @@ async function gamePage(key) {
       }
     } catch (error) {
       if (captured === sequence && error.name !== "AbortError") {
+        byId("fps-retry").hidden = false;
         report(fpsStatus, "Could not load " + selected + "." + (displayedResolution ? " Showing " + displayedResolution + "." : ""));
         if (!displayedResolution) {
           byId("best-preset").replaceChildren(text("p", "Could not load FPS · " + selected, "preset-note"));
@@ -2113,6 +2165,7 @@ async function gamePage(key) {
     displayedRows = data.fpsRows;
     rowResolution = "1080p";
     renderFps(displayedRows, rowResolution, {initial: true, target, fullReveal});
+    byId("fps-retry").hidden = hasFps(displayedRows);
     const matchBackdrop = () => {
       const main = byId("main");
       const height = byId("game-summary").getBoundingClientRect().bottom - main.getBoundingClientRect().top;
@@ -2283,7 +2336,6 @@ async function settingsPage() {
 const page = document.body.dataset.page;
 if (page === "/") home();
 else if (page === "/library") { libraryPage(); comparisonPage(); }
-else if (page === "/discover") discoverPage();
 else if (page === "/my-pc") myPc();
 else if (page === "/settings") settingsPage();
 else gamePage(document.body.dataset.game);

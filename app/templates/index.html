@@ -30,7 +30,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>{{ 'My Library · ' if page == '/library' else 'Discover · ' if page == '/discover' else 'My PC · ' if page == '/my-pc' else 'Settings · ' if page == '/settings' else '' }}Can I Run It?</title>
+  <title>{{ 'My Library · ' if page == '/library' else 'My PC · ' if page == '/my-pc' else 'Settings · ' if page == '/settings' else '' }}Can I Run It?</title>
   <link rel="preload" href="/static/fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/fonts/space-mono.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/styles.css?v={{ ui_revision }}">
@@ -45,7 +45,7 @@
       <a class="brand" href="/" aria-label="Can I Run It? Home"><span class="brand-icon">{{ icon('bolt') }}</span>Can I Run It?</a>
       <nav aria-label="Main navigation">
         <span class="nav-pill" aria-hidden="true"></span>
-        <a href="/" {% if page == '/' %}aria-current="page"{% elif game_key or page == '/discover' %}aria-current="location"{% endif %}>Games</a>
+        <a href="/" {% if page == '/' %}aria-current="page"{% elif game_key %}aria-current="location"{% endif %}>Games</a>
         <a href="/library" {% if page == '/library' %}aria-current="page"{% endif %}>My Library</a>
         <a href="/my-pc" {% if page == '/my-pc' %}aria-current="page"{% endif %}>My PC</a>
         <a href="/settings" {% if page == '/settings' %}aria-current="page"{% endif %}>Settings</a>
@@ -96,10 +96,6 @@
         </div>
         <a href="/my-pc" class="button secondary">View hardware {{ icon('right') }}</a>
       </section>
-      <section class="panel section-card discovery-callout" aria-labelledby="discovery-callout-heading">
-        <div><h2 id="discovery-callout-heading">What can I play?</h2><p>Find games that match your PC and frame-rate goals.</p></div>
-        <a class="button secondary" href="/discover">Discover games {{ icon('right') }}</a>
-      </section>
       <section id="recent-games-section" aria-labelledby="recent-games-heading" hidden>
         <div class="recent-heading">
           <h2 id="recent-games-heading">Recent searches</h2>
@@ -121,27 +117,6 @@
         <p class="game-list-status visually-hidden" id="popular-games-status" role="status">Loading Steam recommendations…</p>
         {{ game_grid_skeleton('popular-games-skeleton') }}
         <ol class="game-card-grid" id="popular-games" hidden></ol>
-      </section>
-    {% elif page == '/discover' %}
-      <div class="page-heading"><div><a href="/">All games</a><h1>What can I play?</h1><p>Browse the local catalog using the hardware selected in <a href="/my-pc">My PC</a>.</p></div></div>
-      <section class="panel section-card feature-panel" aria-label="Discovery filters">
-        <form id="discover-form">
-          <div class="form-grid">
-            <label><span>Game title (optional)</span><input name="q" type="search" maxlength="120" placeholder="Any title"></label>
-            {% call select_field('Requirements') %}<select name="tier"><option value="minimum">Minimum</option><option value="recommended">Recommended</option></select>{% endcall %}
-            {% call select_field('Resolution') %}<select name="resolution"><option>1080p</option><option>1440p</option><option>4K</option></select>{% endcall %}
-            {% call select_field('Graphics preset') %}<select name="preset"><option>Low</option><option>Medium</option><option selected>High</option><option>Ultra</option></select>{% endcall %}
-            <label><span>Minimum estimated FPS</span><input name="target" type="number" min="0" max="500" placeholder="Any FPS"></label>
-          </div>
-          <p>FPS filters use local reference estimates and exclude games with no estimate. Partial requirements are labeled.</p>
-          <div class="actions"><button class="primary" type="submit">Find games</button></div>
-        </form>
-      </section>
-      <section aria-labelledby="discover-results-heading">
-        <h2 id="discover-results-heading">Matching games</h2>
-        <p id="discover-status" role="status">Choose your filters and select Find games.</p>
-        <ul class="game-card-grid" id="discover-games" hidden></ul>
-        <div class="actions"><button id="discover-more" class="secondary" type="button" hidden>Check more games</button></div>
       </section>
     {% elif page == '/library' %}
       <section class="library-overview" aria-labelledby="library-heading">
@@ -182,7 +157,7 @@
           <ul id="steam-installed-list" class="steam-rows" aria-label="Installed Steam apps"></ul>
         </form>
       </section>
-      <section class="panel section-card feature-panel" aria-labelledby="comparison-heading">
+      <section class="panel section-card feature-panel comparison-panel" aria-labelledby="comparison-heading">
         <header class="feature-header">
           <div><h2 id="comparison-heading">Compare PC profiles</h2><p>Compare compatibility and FPS across your saved games.</p></div>
           <a class="button secondary" href="/my-pc#saved-profiles-heading">Manage profiles {{ icon('right') }}</a>
@@ -425,6 +400,7 @@
             <p id="fps-target-help">Choose a target to highlight the highest preset that reaches it.</p><p id="fps-target-result" role="status"></p></div>
           <ul class="fps-legend" aria-label="Frame rate guide"><li class="pass">60+ smooth</li><li class="unknown">30–59 playable</li><li class="fail">Under 30 choppy</li></ul>
           <div id="fps-results" aria-live="polite"></div>
+          <button id="fps-retry" class="secondary" type="button" hidden>Retry FPS lookup</button>
         </section>
         <section id="explanation-panel" class="panel explanation" aria-labelledby="explain-heading">
           <div class="section-heading">
