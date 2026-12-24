@@ -7,6 +7,10 @@ $url = 'http://127.0.0.1:8000'
 if (-not (Test-Path -LiteralPath $pythonPath)) {
     throw 'Create .venv and install requirements.txt first. See README.md.'
 }
+& $pythonPath --version | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw 'Python in .venv could not start. If you moved the project, recreate .venv in this folder and install requirements.txt. See README.md.'
+}
 $portProbe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 8000)
 try {
     $portProbe.Start()

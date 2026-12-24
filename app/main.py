@@ -195,8 +195,10 @@ def validate_suggestions(game, suggestions):
 
 
 def compatibility(game, profile, rankings):
-    return {tier: evaluate(requirements, profile, rankings, game["partial"])
-            for tier, requirements in game["tiers"].items()}
+    tiers = game["tiers"]
+    recommended = evaluate(tiers["recommended"], profile, rankings, game["partial"])
+    minimum = evaluate(tiers["minimum"], profile, rankings, game["partial"], recommended)
+    return {"minimum": minimum, "recommended": recommended}
 
 
 class VerdictBatch(BaseModel):
@@ -286,6 +288,7 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
 
     @app.get("/")
     @app.get("/library")
+    @app.get("/wishlist")
     @app.get("/my-pc")
     @app.get("/settings")
     @app.get("/games/{key}")
@@ -294,6 +297,7 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
             validate_game_key(key)
         return templates.TemplateResponse(request, "index.html", {"game_key": key or "",
                                           "page": request.url.path, "offline": offline, "ui_revision": UI_ASSET_REVISION,
+                                          "wishlist_saved": bool(key and storage.library_contains(key, wishlist=True)),
                                           "library_saved": bool(key and storage.library_contains(key)),
                                           "groq_enabled": bool(api_key) and not offline})
 
@@ -492,10 +496,6 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         except ProviderError as error:
             raise HTTPException(404, str(error)) from error
 
-    @app.get("/api/library")
-    def library_games():
-        return {"games": storage.library_games()}
-
     @app.get("/api/steam-installed")
     def steam_installed():
         saved = {game["id"] for game in storage.library_games()}
@@ -532,7 +532,7 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
             for key, name, year, row in candidates[:120]:
                 examined += 1
                 game = provider.catalog_game(key, row)
-                check = evaluate(game["tiers"][tier], profile, rankings, game["partial"])
+                check = compatibility(game, profile, rankings)[tier]
                 if check["status"] != "pass" and not (game["partial"] and check["rows"] and
                                                        all(item["status"] == "pass" for item in check["rows"])):
                     continue
@@ -546,23 +546,31 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
 
         return await asyncio.to_thread(find_matches)
 
-    @app.get("/api/library/{key}")
-    def library_membership(key: str):
-        validate_game_key(key)
-        return {"saved": storage.library_contains(key)}
+    def register_collection(path: str, *, wishlist: bool):
+        @app.get(path)
+        def library_games():
+            return {"games": storage.library_games(wishlist=wishlist)}
 
-    @app.put("/api/library/{key}")
-    async def save_library_game(request: Request, key: str):
-        validate_game_key(key)
-        if not storage.library_contains(key):
-            storage.save_library_game(await game_data(request, key))
-        return {"saved": True}
+        @app.get(path + "/{key}")
+        def library_membership(key: str):
+            validate_game_key(key)
+            return {"saved": storage.library_contains(key, wishlist=wishlist)}
 
-    @app.delete("/api/library/{key}")
-    def remove_library_game(key: str):
-        validate_game_key(key)
-        storage.remove_library_game(key)
-        return {"saved": False}
+        @app.put(path + "/{key}")
+        async def save_library_game(request: Request, key: str):
+            validate_game_key(key)
+            if not storage.library_contains(key, wishlist=wishlist):
+                storage.save_library_game(await game_data(request, key), wishlist=wishlist)
+            return {"saved": True}
+
+        @app.delete(path + "/{key}")
+        def remove_library_game(key: str):
+            validate_game_key(key)
+            storage.remove_library_game(key, wishlist=wishlist)
+            return {"saved": False}
+
+    register_collection("/api/library", wishlist=False)
+    register_collection("/api/wishlist", wishlist=True)
 
     async def game_and_profile(request, key):
         game, saved = await asyncio.gather(game_data(request, key), inventory())

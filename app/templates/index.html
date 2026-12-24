@@ -30,7 +30,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>{{ 'My Library · ' if page == '/library' else 'My PC · ' if page == '/my-pc' else 'Settings · ' if page == '/settings' else '' }}Can I Run It?</title>
+  <title>{{ 'Wishlist · ' if page == '/wishlist' else 'My Library · ' if page == '/library' else 'My PC · ' if page == '/my-pc' else 'Settings · ' if page == '/settings' else '' }}Can I Run It?</title>
   <link rel="preload" href="/static/fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/fonts/space-mono.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/styles.css?v={{ ui_revision }}">
@@ -47,6 +47,7 @@
         <span class="nav-pill" aria-hidden="true"></span>
         <a href="/" {% if page == '/' %}aria-current="page"{% elif game_key %}aria-current="location"{% endif %}>Games</a>
         <a href="/library" {% if page == '/library' %}aria-current="page"{% endif %}>My Library</a>
+        <a href="/wishlist" {% if page == '/wishlist' %}aria-current="page"{% endif %}>Wishlist</a>
         <a href="/my-pc" {% if page == '/my-pc' %}aria-current="page"{% endif %}>My PC</a>
         <a href="/settings" {% if page == '/settings' %}aria-current="page"{% endif %}>Settings</a>
       </nav>
@@ -118,9 +119,11 @@
         {{ game_grid_skeleton('popular-games-skeleton') }}
         <ol class="game-card-grid" id="popular-games" hidden></ol>
       </section>
-    {% elif page == '/library' %}
+    {% elif page in ['/library', '/wishlist'] %}
+      {% set wishlist = page == '/wishlist' %}
+      {% set collection = 'wishlist' if wishlist else 'library' %}
       <section class="library-overview" aria-labelledby="library-heading">
-        <div class="page-heading"><div><h1 id="library-heading">My Library</h1><p>Compatibility and expected FPS at 1080p for your saved games.</p></div></div>
+        <div class="page-heading"><div><h1 id="library-heading">{{ 'Wishlist' if wishlist else 'My Library' }}</h1><p>Compatibility and expected FPS at 1080p for {{ 'games you plan to get' if wishlist else 'your saved games' }}.</p></div></div>
         <fieldset class="panel section-card feature-panel library-filters" id="library-filters" hidden>
           <legend class="visually-hidden">Filter and sort saved games</legend>
           <div class="form-grid">
@@ -132,17 +135,18 @@
           <p id="library-fps-help">FPS filtering and sorting use the fastest available preset at 1080p.</p>
           <div class="feature-toolbar"><p id="library-filter-status" role="status"></p><button id="library-clear" class="secondary" type="button">Clear filters</button></div>
         </fieldset>
-        <p id="library-status" class="status-message visually-hidden" role="status">Loading your library…</p>
+        <p id="library-status" class="status-message visually-hidden" role="status">Loading your {{ collection }}…</p>
         {{ game_grid_skeleton('library-skeleton', true) }}
         <button id="library-retry" class="secondary" type="button" hidden>Try again</button>
         <div id="library-empty" class="panel" hidden>
           <span class="library-empty-icon">{{ icon('bookmark') }}</span>
-          <h2>No saved games yet</h2>
-          <p>Open a game and select <strong>Add to library</strong> to quickly find its compatibility and FPS results again.</p>
+          <h2>{{ 'Your wishlist is empty' if wishlist else 'No saved games yet' }}</h2>
+          <p>Open a game and select <strong>Add to {{ collection }}</strong> to quickly find its compatibility and FPS results again.</p>
           <a href="/" class="button primary">Browse games {{ icon('right') }}</a>
         </div>
         <ul class="game-card-grid" id="library-games" hidden></ul>
       </section>
+      {% if not wishlist %}
       <section class="panel section-card feature-panel" aria-labelledby="steam-import-heading">
         <header class="feature-header">
           <div><h2 id="steam-import-heading">Import installed Steam apps</h2><p>Choose games and apps installed through Steam on this PC.</p></div>
@@ -157,6 +161,7 @@
           <ul id="steam-installed-list" class="steam-rows" aria-label="Installed Steam apps"></ul>
         </form>
       </section>
+      {% endif %}
       <section class="panel section-card feature-panel comparison-panel" aria-labelledby="comparison-heading">
         <header class="feature-header">
           <div><h2 id="comparison-heading">Compare PC profiles</h2><p>Compare compatibility and FPS across your saved games.</p></div>
@@ -168,7 +173,7 @@
             {% call select_field('Candidate') %}<select id="comparison-candidate" required></select>{% endcall %}
             {% call select_field('Resolution') %}<select id="comparison-resolution"><option>1080p</option><option>1440p</option><option>4K</option></select>{% endcall %}
           </div>
-          <div class="feature-toolbar"><button type="submit" class="primary" disabled>Compare library</button></div>
+          <div class="feature-toolbar"><button type="submit" class="primary" disabled>Compare {{ collection }}</button></div>
         </form>
         <p id="comparison-status" class="feature-status" role="status">Loading profiles…</p>
         <div id="comparison-results"></div>
@@ -313,14 +318,16 @@
       <div class="game-heading" id="game-heading">
         <div class="game-heading-toolbar">
           <a href="/" class="back">{{ icon('left') }} All games</a>
-          <button id="game-library-action" type="button" data-saved="{{ 'true' if library_saved else 'false' }}" disabled>
-            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-              <path d="M5 3.5h10v13l-5-3-5 3z"/>
-              <path class="library-icon-add" d="M10 6.5v5M7.5 9h5"/>
-              <path class="library-icon-saved" d="m7.5 9 1.5 1.5 3.5-3.5"/>
-            </svg>
-            <span>{{ 'Remove from library' if library_saved else 'Add to library' }}</span>
-          </button>
+          {% for collection, saved in [('library', library_saved), ('wishlist', wishlist_saved)] %}
+            <button id="game-{{ collection }}-action" class="collection-action" type="button" data-saved="{{ 'true' if saved else 'false' }}" disabled>
+              <svg class="icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+                <path d="M5 3.5h10v13l-5-3-5 3z"/>
+                <path class="library-icon-add" d="M10 6.5v5M7.5 9h5"/>
+                <path class="library-icon-saved" d="m7.5 9 1.5 1.5 3.5-3.5"/>
+              </svg>
+              <span>{{ 'Remove from' if saved else 'Add to' }} {{ collection }}</span>
+            </button>
+          {% endfor %}
         </div>
         <div class="game-heading-details">
           <h1 id="game-title"><span class="visually-hidden">Loading game…</span><span aria-hidden="true">{{ skeleton(kind='skeleton-title') }}</span></h1>
@@ -453,7 +460,7 @@
       </div>
     {% endif %}
   </main>
-  {% if not game_key and page != '/library' %}
+  {% if not game_key and page not in ['/library', '/wishlist'] %}
     <footer class="footer container">
       {% if page == '/' %}<span id="catalog-summary" class="freshness"><span class="status-dot"></span><span>Catalog · PCGameBenchmarks</span></span><a href="/settings">Manage data</a>
       {% elif page == '/my-pc' %}Hardware is scanned on the machine running this app.

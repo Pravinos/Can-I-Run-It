@@ -5,7 +5,7 @@ from html.parser import HTMLParser
 
 GIB = 1024**3
 LABELS = {
-    "processor": "cpu", "cpu": "cpu", "memory": "ram", "ram": "ram", "graphics": "gpu",
+    "processor": "cpu", "cpu": "cpu", "memory": "ram", "ram": "ram", "graphics": "gpu", "gpu": "gpu",
     "graphics card": "gpu", "video card": "gpu", "os": "os", "operating system": "os",
     "storage": "storage", "hard drive": "storage", "hard disk space": "storage",
     "directx": "directx", "vram": "vram", "video memory": "vram", "additional notes": "notes",
@@ -20,7 +20,7 @@ CPU_SPECS = re.compile(
     re.I,
 )
 GPU_MEMORY = re.compile(r"\d+(?:\.\d+)?\s*(?:Gi?B|Mi?B)\s*(?:of\s+)?(?:dedicated\s+)?(?:VRAM|video memory)", re.I)
-CPU_FEATURE = r"(?:AVX(?:2|[- ]?512)?|SSE(?:\s*\d(?:[ .]\d)?)?)"
+CPU_FEATURE = r"(?:SSSE3|AVX(?:2|[- ]?512)?|SSE(?:\s*\d(?:[ .]\d)?)?)"
 GPU_FEATURE = (
     r"(?:(?:DirectX|DX|Vulkan|OpenGL|Shader Model|feature level)"
     r"(?:\s*\d[\d._]*[a-z]?)?\+?(?:\s+feature level\s+\d[\d._]*)?|ray tracing)"
@@ -50,15 +50,39 @@ class RequirementText(HTMLParser):
             self.parts.append(data)
 
 
+DEVICE = re.compile(r"\b(desktop|laptop|notebook)\s*:", re.I)
+
+
+def device_requirement(text, profile):
+    labels = list(DEVICE.finditer(text))
+    if not labels:
+        return text
+    device = "laptop" if profile.get("gpu_selection") == "laptop" else profile.get("device")
+    groups = {}
+    for i, label in enumerate(labels):
+        key = "desktop" if label[1].lower() == "desktop" else "laptop"
+        end = labels[i+1].start() if i+1 < len(labels) else len(text)
+        groups.setdefault(key, []).append(text[label.end():end].strip(" ,;/|"))
+    selected = " or ".join(groups.get(device, []))
+    if not selected:
+        return ""
+    return (text[:labels[0].start()] + selected).strip()
+
+
 def parse(text):
     parser = RequirementText()
     parser.feed(text)
     parser.close()
     lines = [" ".join(line.split()) for line in "".join(parser.parts).splitlines() if line.strip()]
     fields = {}
+    previous = None
     for line in lines:
+        if previous in ("cpu", "gpu") and DEVICE.match(line):
+            fields[previous] = (fields.get(previous, "") + " " + line).strip()
+            continue
         label, separator, value = line.partition(":")
         key = LABELS.get(label.casefold().strip())
+        previous = key
         if separator and key and value.strip():
             fields[key] = " / ".join(filter(None, [fields.get(key), value.strip()]))
     return {"fields": fields, "text": "\n".join(lines)}
@@ -121,6 +145,7 @@ def gpu_identity(value):
 def cpu_identity(value):
     name = slug(value)
     patterns = (
+        r"\b(a[468]|a10|a12)\s+(\d{4}[a-z]*)\b",
         r"\b(ryzen\s+ai\s+(?:max\s+(?:plus\s+)?)?(?:[579]\s+)?(?:hx\s+)?(?:pro\s+)?\d{3}[a-z0-9]*)\b",
         r"\b(ryzen\s+(?:threadripper\s+(?:pro\s+)?|[3579]\s+(?:pro\s+)?)\d{3,5}[a-z0-9]*(?:\s+(?:x3d|xt|x|g|ge|gt|hx|hs|h|u|wx|f))?)\b",
         r"\b(core\s+(?:ultra\s+)?[3579]\s+\d{3}[a-z0-9]*)\b",
@@ -200,13 +225,30 @@ def _format_score_range(bounds):
 
 
 def _compare_gpu_scores(rankings, actual, target, vram, required_vram):
-    comparisons = []
+    candidates = []
     for source, dataset in _score_sources(rankings, "gpu"):
         left = _gpu_score_range(dataset, actual, vram)
-        right = _gpu_score_range(dataset, target, required_vram)
-        if left is None or right is None:
+        records = dataset.get("gpu", {}).get(target, [])
+        if left is None or not records:
+            continue
+        # Only relax the requested variant. Never substitute a different detected GPU.
+        exact = required_vram is None or any(same_vram(required_vram, r.get("vram")) for r in records)
+        right = _gpu_score_range(dataset, target, required_vram if exact else None)
+        candidates.append((exact, source, left, right))
+
+    comparisons = []
+    has_exact = any(item[0] for item in candidates)
+    for exact, source, left, right in candidates:
+        if has_exact and not exact:
             continue
         detail = f"Your GPU benchmark score is {_format_score_range(left)}. The requirement scores {_format_score_range(right)}."
+        if not exact:
+            model = target[0].upper()
+            detail = (f"No separate {quantity(required_vram)} score for {model}. "
+                      f"Using available {model} scores ({_format_score_range(right)}). "
+                      f"Your GPU scores {_format_score_range(left)}.")
+            if left[0] > right[1] > 0:
+                detail += f" Your score is {(left[0] / right[1] - 1):.0%} above the highest available score."
         if left[0] >= right[1]:
             comparisons.append((True, source, detail))
         elif left[1] < right[0]:
@@ -274,6 +316,8 @@ def _model_check(kind, requirement, actual, rankings, vram):
             if state is not False and memory is not True:
                 detail = ("Dedicated VRAM is below the listed requirement." if memory is False
                           else "Could not verify the listed VRAM requirement.")
+            if memory is True and state is True:
+                detail = ((detail + " ") if detail else "") + f"Meets the {quantity(minimum_vram)} VRAM requirement."
             state = _all_required([state, memory])
         states.append((state, source, detail))
     result = _alternatives([state for state, _, _ in states])
@@ -283,6 +327,8 @@ def _model_check(kind, requirement, actual, rankings, vram):
         evidence.sort(key=lambda item: item[0] is not None or item[1] is not None)
     else:
         evidence.sort(key=lambda item: (item[1] is None, item[0] is None))
+    if result is None and any(state is False for state, _, _ in states) and not any(evidence[0]):
+        return None, None, "One alternative falls short of its requirements and another could not be verified."
     return (result, *evidence[0]) if evidence else (result, None, None)
 
 
@@ -381,7 +427,7 @@ def _row(key, required, current, state, approximate=None, reason=None):
             "score_source": approximate, "reason": reason}
 
 
-def evaluate(tier, profile, rankings, partial=False):
+def evaluate(tier, profile, rankings, partial=False, recommended=None):
     fields = dict(tier["fields"])
     for line in tier["text"].splitlines():
         if line.partition(":")[0].strip().casefold() in LABELS:
@@ -395,9 +441,9 @@ def evaluate(tier, profile, rankings, partial=False):
         if component:
             if component not in fields or (size(line) or 0) > (size(fields[component]) or 0):
                 fields[component] = line
-    for key, feature in (("cpu", CPU_FEATURE), ("gpu", GPU_FEATURE)):
-        if key in fields:
-            fields[key] = _without_feature(fields[key], feature)
+    passed = {r["key"] for r in (recommended or {}).get("rows", [])
+              if r["status"] == "pass" and r["key"] in ("cpu", "gpu")
+              and _identity(r["key"], device_requirement(r["requirement"], profile))}
     gpu, drive = profile.get("gpu") or {}, profile.get("drive") or {}
     needs_64_bit = re.search(r"^requires a 64.bit processor and operating system[.!]?$", tier["text"], re.I | re.M)
     rows = []
@@ -412,6 +458,29 @@ def evaluate(tier, profile, rankings, partial=False):
             continue
         if key in {"cpu", "gpu"}:
             name = profile.get("cpu") if key == "cpu" else gpu.get("name")
+            original = requirement
+            shared_vram = None
+            features = []
+            if requirement:
+                requirement = device_requirement(original, profile)
+                if not requirement:
+                    rows.append(_row(key, original, name, None, None,
+                                     "Could not select the desktop or laptop requirement for this profile."))
+                    continue
+                if key == "cpu":
+                    features = re.findall(rf"\b{CPU_FEATURE}\b", requirement, re.I)
+                    # A trailing "& SSSE3" after both platform lists can apply to both.
+                    common = re.search(rf"&\s*({CPU_FEATURE})\s*$", original, re.I)
+                    if common and common[1] not in features:
+                        features.append(common[1])
+                elif DEVICE.search(original):
+                    memory = re.search(r"(\d+(?:\.\d+)?\s*[GM]i?B\s+VRAM)\s*$", original, re.I)
+                    if memory and not size(original[:memory.start()]):
+                        shared_vram = memory[1]
+                        requirement = requirement.removesuffix(shared_vram).strip()
+                requirement = _without_feature(requirement, CPU_FEATURE if key == "cpu" else GPU_FEATURE)
+            if key == "gpu" and not requirement and not (explicit_vram or shared_vram):
+                continue
             reason = None
             specs = _cpu_specs(requirement, profile) if key == "cpu" else _gpu_specs(requirement or "", gpu)
             if specs is not None:
@@ -420,6 +489,16 @@ def evaluate(tier, profile, rankings, partial=False):
             else:
                 result, approximate, reason = (_model_check(key, requirement, name, rankings, gpu.get("vram"))
                                                if requirement else (True, None, None))
+            # Infer only a missing model score, never a conflicting comparison or extra constraint.
+            if (result is None and not reason and not approximate and key in passed and name
+                    and _identity(key, name) and requirement and not size(original) and not explicit_vram
+                    and not re.search(GPU_FEATURE, original, re.I)
+                    and all(_identity(key, option) and re.fullmatch(
+                        r"(?:(?:AMD|Intel|Core|NVIDIA|GeForce|Radeon)\s+)*(?:i[3579]|FX|Ryzen [3579]|GTX|RTX|RX)"
+                        r"[- ]?\d{3,5}[a-z0-9]*(?: (?:Ti|SUPER|XT))?", option.strip(), re.I)
+                            for option in model_options(requirement))):
+                result, approximate = True, "Inferred from recommended"
+                reason = "This component meets the recommended performance requirement."
             if result is None and reason is None:
                 if not name:
                     reason = f"No {COMPONENTS[key]} detected. Check My PC."
@@ -429,9 +508,23 @@ def evaluate(tier, profile, rankings, partial=False):
                     reason = "The available benchmark scores are too close to resolve this comparison."
                 else:
                     reason = "No comparable scores for the exact models, or a listed alternative is ambiguous."
+            for feature in features:
+                flag = re.sub(r"[ .-]", "", feature.lower())
+                supported = (profile.get("cpu_features") or {}).get(flag, profile.get(flag))
+                if supported is False:
+                    result, reason = False, f"CPU lacks required {feature} support."
+                    break
+                if supported is None and result is not False:
+                    result, reason = None, f"Could not verify CPU support for {feature}."
+            if result is not True and approximate == "Inferred from recommended":
+                approximate = None
+            if original and (features or DEVICE.search(original)):
+                requirement = original
             if explicit_vram:
                 requirement = " · ".join(filter(None, [requirement, f"VRAM: {explicit_vram}"]))
-                required, actual = size(explicit_vram), gpu.get("vram")
+            if explicit_vram or shared_vram:
+                required = max(filter(None, (size(explicit_vram or ""), size(shared_vram or ""))), default=None)
+                actual = gpu.get("vram")
                 memory = (actual >= required or same_vram(actual, required)
                           if actual is not None and required is not None else None)
                 if result is not False and memory is False:

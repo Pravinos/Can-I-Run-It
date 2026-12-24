@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .compatibility import (
-    GIB, bundled_tier, cpu_identity, gpu_identity, model_options, parse, resolve_requirement_identity, same_vram, slug,
+    GIB, bundled_tier, cpu_identity, device_requirement, gpu_identity, model_options, parse, resolve_requirement_identity, same_vram, slug,
 )
 from .offline_data import cpu_rendering_scores, publisher_requirements, reference_scores
 from .storage import CATALOG_SOURCE
@@ -415,7 +415,8 @@ class Providers:
                 continue
             targets = {}
             for tier in game["tiers"].values():
-                for option in model_options(tier["fields"].get(kind, "")):
+                requirement = device_requirement(tier["fields"].get(kind, ""), profile)
+                for option in model_options(requirement):
                     target = resolve_requirement_identity(kind, identify(option), current)
                     if target and target != identity:
                         targets[target] = None

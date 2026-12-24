@@ -312,20 +312,20 @@ a.game-card:is(:hover, :focus-visible) { color: var(--text); background: var(--r
 .section-card .settings-specs > div { padding-inline: 0; }
 .game-heading { display: grid; gap: 14px; position: relative; isolation: isolate; }
 .game-heading-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-.game-heading-toolbar .back { min-height: 44px; }
+.game-heading-toolbar .back { margin-right: auto; min-height: 44px; }
 .game-heading-details { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
-#game-library-action { --library-accent: var(--accent-hover);
+button.collection-action { --library-accent: var(--accent-hover);
   min-height: 44px; inline-size: 13rem; max-inline-size: 100%; padding: 5px 10px; border-radius: 999px;
-  color: var(--text); background: color-mix(in srgb, var(--panel) 79%, transparent);
+  color: var(--text); background: color-mix(in srgb, var(--panel) 65%, transparent);
   border-color: color-mix(in srgb, var(--library-accent) 46%, transparent);
   box-shadow: inset 0 1px 0 #ffffff17, 0 4px 16px #0b0e143d; backdrop-filter: blur(12px); }
-#game-library-action[data-saved="true"] { --library-accent: var(--green); }
-#game-library-action:not([aria-disabled="true"]):hover { background: color-mix(in srgb, var(--selected) 88%, transparent);
+button.collection-action[data-saved="true"] { --library-accent: var(--green); }
+button.collection-action:not([aria-disabled="true"]):hover { background: color-mix(in srgb, var(--selected) 76%, transparent);
   border-color: var(--library-accent); }
-#game-library-action .icon { width: 30px; height: 30px; padding: 5px; border-radius: 50%; stroke-width: 1.65;
+button.collection-action .icon { width: 30px; height: 30px; padding: 5px; border-radius: 50%; stroke-width: 1.65;
   color: var(--library-accent); background: color-mix(in srgb, var(--library-accent) 16%, transparent); transform: none; }
-#game-library-action[data-saved="false"] .library-icon-saved,
-#game-library-action[data-saved="true"] .library-icon-add { display: none; }
+button.collection-action[data-saved="false"] .library-icon-saved,
+button.collection-action[data-saved="true"] .library-icon-add { display: none; }
 .back { width: fit-content; text-decoration: none; font-size: 14px; font-weight: 600; }
 .game-source { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
 .source-link { display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px; border: 1px solid var(--border); background: var(--raised); border-radius: 8px; font: 700 13px "Space Grotesk", sans-serif; color: var(--text); text-decoration: none; }
@@ -517,13 +517,15 @@ details a { font-size: 13px; }
 @media (max-width: 390px) {
   .top-inner { justify-content: center; }
   .brand { width: 100%; }
-  .top-inner nav { margin-right: auto; }
+  .top-inner nav { margin-right: auto; flex-wrap: wrap; }
+  .game-heading-toolbar .back { flex-basis: 100%; }
+  .game-heading-toolbar .collection-action { align-self: stretch; flex: 1 1 8rem; min-width: 0; white-space: normal; }
   nav a { padding-inline: 8px; white-space: nowrap; }
   .hero h1 { font-size: 38px; }
   .search-field { padding-inline: 10px; gap: 8px; }
   .search-field kbd { display: none; }
-  #game-library-action { inline-size: 11.75rem; padding-inline: 8px; gap: 6px; }
-  #game-library-action .icon { width: 24px; height: 24px; padding: 3px; }
+  button.collection-action { inline-size: 11.75rem; padding-inline: 8px; gap: 6px; }
+  button.collection-action .icon { width: 24px; height: 24px; padding: 3px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   button[data-working] .icon { animation: working-spin var(--dur-number) linear infinite; }
@@ -711,7 +713,7 @@ button:disabled[aria-busy="true"] { opacity: 1; }
 .game-card-grid > li { position: relative; min-width: 0; }
 :is(.remove-recent, .remove-library) { position: absolute; z-index: 1; inset: 5px 5px auto auto; min-width: 44px; min-height: 44px; padding: 0;
   background: var(--bg); color: var(--text); font-size: 20px; transition: opacity var(--dur-hover); }
-#game-library-action[aria-disabled="true"] { cursor: wait; }
+button.collection-action[aria-disabled="true"] { cursor: wait; }
 .remove-library[aria-disabled="true"] { opacity: .6; cursor: wait; }
 .freshness { display: inline-flex; align-items: center; gap: 7px; min-height: 24px; font: 11px var(--mono); color: var(--muted); }
 .status-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }

@@ -18,6 +18,8 @@ The build script uses the Windows .NET Framework C# compiler to create **CanIRun
 
 Double-click **CanIRunIt.exe** to open the app in your default browser. You can create a desktop shortcut that points to the executable in the project folder. Keep the launcher window open while you use the app and press **Ctrl+C** there to stop it.
 
+If you move the project and Python in `.venv` stops working, rename the old `.venv` folder and rerun the setup commands above from the new location.
+
 You can also run `.\launch.ps1` to start the app at [127.0.0.1:8000](http://127.0.0.1:8000).
 
 If PowerShell blocks the launcher script, start the server directly and open the address above:

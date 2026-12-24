@@ -51,7 +51,7 @@ const option = (name, value) => {
 };
 const gameUrl = (key) => "/games/" + encodeURIComponent(key);
 const gameApi = (key, action) => "/api/games/" + encodeURIComponent(key) + "/" + action;
-const libraryApi = (key) => "/api/library/" + encodeURIComponent(key);
+const collectionApi = (collection, key) => "/api/" + collection + "/" + encodeURIComponent(key);
 const recentGamesKey = "canirunit.recentGames";
 const recentGamesLimit = 6;
 const recentGamesPreview = 3;
@@ -289,7 +289,7 @@ function setupRecentGames() {
   refresh();
 }
 
-function libraryPage() {
+function libraryPage(collection) {
   const list = byId("library-games");
   const status = byId("library-status");
   const empty = byId("library-empty");
@@ -318,7 +318,7 @@ function libraryPage() {
     if (sort.value === "name") matches.sort((a, b) => a.name.localeCompare(b.name));
     if (sort.value === "fps") matches.sort((a, b) => (metrics?.get(b.id)?.peakFps ?? -1) - (metrics?.get(a.id)?.peakFps ?? -1));
     renderGameCards(list, matches, ({year}) => year, "library-art",
-      {run: remove, style: "remove-library", collection: "library"}, metrics);
+      {run: remove, style: "remove-library", collection}, metrics);
     empty.hidden = games.length > 0;
     filters.hidden = !games.length;
     report(filterStatus, !matches.length ? "No saved games match these filters." :
@@ -356,7 +356,7 @@ function libraryPage() {
     if (button.hasAttribute("aria-disabled")) return;
     button.setAttribute("aria-disabled", "true");
     report(status, "");
-    const request = call(libraryApi(game.id), {method: "DELETE"});
+    const request = call(collectionApi(collection, game.id), {method: "DELETE"});
     removals.add(request);
     try {
       await request;
@@ -366,7 +366,7 @@ function libraryPage() {
       if (pending) { revision++; pending = null; }
       await filterGames();
       if (focused) (neighbor?.isConnected ? neighbor.querySelector("a") : empty.hidden ? byId("library-clear") : empty.querySelector("a")).focus();
-      report(status, game.name + " removed from your library.");
+      report(status, game.name + ` removed from your ${collection}.`);
     } catch (error) {
       toast("Could not remove " + game.name + ". " + error.message, {error: true});
     } finally {
@@ -385,10 +385,10 @@ function libraryPage() {
     empty.hidden = true;
     skeletonGrid.hidden = false;
     status.classList.add("visually-hidden");
-    report(status, "Loading your library…");
+    report(status, `Loading your ${collection}…`);
     await Promise.allSettled(removals);
     try {
-      const data = await call("/api/library");
+      const data = await call("/api/" + collection);
       if (generation !== revision) return;
       games = data.games;
       list.replaceChildren();
@@ -398,7 +398,7 @@ function libraryPage() {
     } catch (error) {
       if (generation !== revision) return;
       list.hidden = true;
-      report(status, "Could not load your library. " + error.message, true);
+      report(status, `Could not load your ${collection}. ` + error.message, true);
       status.classList.remove("visually-hidden");
       retry.hidden = false;
     } finally {
@@ -419,7 +419,7 @@ function libraryPage() {
     sort.value = "recent";
     draw();
   });
-  steamImport(load);
+  if (collection === "library") steamImport(load);
   window.addEventListener("pageshow", ({persisted}) => { if (persisted) load(); });
   load();
 }
@@ -537,8 +537,8 @@ function steamImport(refreshLibrary) {
   });
 }
 
-function setupGameLibrary(key) {
-  const button = byId("game-library-action");
+function setupGameCollection(key, collection) {
+  const button = byId(`game-${collection}-action`);
   const label = button.querySelector("span");
   let completionMotion;
 
@@ -546,16 +546,16 @@ function setupGameLibrary(key) {
     if (button.hasAttribute("aria-disabled")) return;
     button.setAttribute("aria-disabled", "true");
     try {
-      const {saved} = await call(libraryApi(key), {method});
+      const {saved} = await call(collectionApi(collection, key), {method});
       button.dataset.saved = String(saved);
-      label.textContent = saved ? "Remove from library" : "Add to library";
+      label.textContent = saved ? `Remove from ${collection}` : `Add to ${collection}`;
       if (method !== "GET") {
         completionMotion?.cancel();
         completionMotion = motion(button, [{scale: ".97"}, {scale: "1.025", offset: .55}, {scale: "1"}], "dur-nav");
-        toast(saved ? "Added to your library." : "Removed from your library.", {group: "library-action"});
+        toast(saved ? `Added to your ${collection}.` : `Removed from your ${collection}.`, {group: `${collection}-action`});
       }
     } catch (error) {
-      const action = {GET: "check library status", PUT: "add to your library", DELETE: "remove from your library"}[method];
+      const action = {GET: `check ${collection} status`, PUT: `add to your ${collection}`, DELETE: `remove from your ${collection}`}[method];
       toast("Could not " + action + ". " + error.message, {error: true});
     } finally {
       button.removeAttribute("aria-disabled");
@@ -1480,7 +1480,7 @@ function comparisonSkeleton() {
   return preview;
 }
 
-async function comparisonPage() {
+async function comparisonPage(collection) {
   const form = byId("comparison-form");
   const baseline = byId("comparison-baseline");
   const candidate = byId("comparison-candidate");
@@ -1503,7 +1503,7 @@ async function comparisonPage() {
   finally { output.replaceChildren(); }
   form.addEventListener("change", () => {
     output.replaceChildren();
-    report(status, "Select Compare library to update the results.");
+    report(status, `Select Compare ${collection} to update the results.`);
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1515,10 +1515,10 @@ async function comparisonPage() {
     busyButton(button, "Comparing");
     const preview = comparisonSkeleton();
     output.append(preview);
-    report(status, "Comparing library…");
+    report(status, `Comparing ${collection}…`);
     try {
-      const {games} = await call("/api/library");
-      if (!games.length) { report(status, "Add games to My Library to compare them."); return; }
+      const {games} = await call("/api/" + collection);
+      if (!games.length) { report(status, `Add games to your ${collection} to compare them.`); return; }
       const navigation = text("div", "", "comparison-navigation");
       const previous = text("button", "\u2190", "secondary");
       previous.type = "button";
@@ -1633,7 +1633,7 @@ async function comparisonPage() {
         }
         report(status, `Compared ${Math.min(start + 20, games.length)} of ${games.length} saved games.`);
       }
-    } catch (error) { report(status, error.message + " Select Compare library to retry.", true); }
+    } catch (error) { report(status, error.message + ` Select Compare ${collection} to retry.`, true); }
     finally {
       preview.remove();
       busyButton(button);
@@ -2068,7 +2068,8 @@ function renderExplanation(output, result) {
 }
 
 async function gamePage(key) {
-  setupGameLibrary(key);
+  setupGameCollection(key, "library");
+  setupGameCollection(key, "wishlist");
   const source = byId("game-source");
   let sequence = 0;
   let fpsRequest;
@@ -2335,7 +2336,11 @@ async function settingsPage() {
 
 const page = document.body.dataset.page;
 if (page === "/") home();
-else if (page === "/library") { libraryPage(); comparisonPage(); }
+else if (page === "/library" || page === "/wishlist") {
+  const collection = page.slice(1);
+  libraryPage(collection);
+  comparisonPage(collection);
+}
 else if (page === "/my-pc") myPc();
 else if (page === "/settings") settingsPage();
 else gamePage(document.body.dataset.game);

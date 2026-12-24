@@ -20,7 +20,12 @@ try {
   $result.cpu_cores = $processor.NumberOfCores
   $result.cpu_clock_mhz = $processor.MaxClockSpeed
 } catch { $result.errors += 'CPU inventory' }
-try { $result.ram = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory } catch { $result.errors += 'Installed memory' }
+try {
+  $system = Get-CimInstance Win32_ComputerSystem
+  $result.ram = $system.TotalPhysicalMemory
+  if ($system.PCSystemType -eq 2) { $result.device = 'laptop' }
+  elseif ($system.PCSystemType -in 1,3) { $result.device = 'desktop' }
+} catch { $result.errors += 'Installed memory' }
 try {
   $result.video = @(Get-CimInstance Win32_VideoController | Where-Object { $_.PNPDeviceID -like 'PCI\VEN_*' } |
     ForEach-Object { @{id=$_.PNPDeviceID; name=$_.Name; vram=$null} })
@@ -282,7 +287,10 @@ def scan():
     except (OSError, subprocess.SubprocessError, ValueError):
         result["errors"].append("Windows CIM inventory unavailable")
     _fallback_inventory(result)
-    result["sse42"] = bool(ct.WinDLL("kernel32").IsProcessorFeaturePresent(38))
+    present = ct.WinDLL("kernel32").IsProcessorFeaturePresent
+    flags = {"ssse3": 36, "sse41": 37, "sse42": 38, "avx": 39, "avx2": 40}
+    result["cpu_features"] = {name: bool(present(code)) for name, code in flags.items()}
+    result["sse42"] = result["cpu_features"]["sse42"]
     result["tpm2"] = _tpm2()
     for drive in result["drives"]:
         if not drive.get("media"):
@@ -345,7 +353,9 @@ def selected_profile(inventory, settings, refresh_space=False):
             gpu.update({f"dx{version}": version <= int(directx) for version in (10, 11, 12)})
     cpu_override = settings.get("cpu_override")
     same_cpu = not cpu_override or cpu_override.casefold() == (inventory.get("cpu") or "").casefold().strip()
-    return {"cpu": cpu_override or inventory.get("cpu"),
+    return {"device": inventory.get("device"),
+            "cpu_features": inventory.get("cpu_features") if same_cpu else None,
+            "cpu": cpu_override or inventory.get("cpu"),
             "cpu_cores": inventory.get("cpu_cores") if same_cpu else None,
             "cpu_clock_mhz": inventory.get("cpu_clock_mhz") if same_cpu else None,
             "gpu": gpu, "gpu_selection": gpu_selection,

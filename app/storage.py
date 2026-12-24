@@ -38,6 +38,10 @@ class Storage:
                     id TEXT PRIMARY KEY, name TEXT NOT NULL, year INTEGER,
                     header_art TEXT, saved_at REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS wishlist (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, year INTEGER,
+                    header_art TEXT, saved_at REAL NOT NULL
+                );
             """)
 
     def get(self, namespace, key):
@@ -122,28 +126,36 @@ class Storage:
                 ORDER BY year DESC, name COLLATE NOCASE, id LIMIT ? OFFSET ?
             """, (f"%{escaped}%", date.today().year, limit, offset))]
 
-    def library_games(self):
+    @staticmethod
+    def _collection_table(wishlist):
+        return "wishlist" if wishlist else "library"
+
+    def library_games(self, *, wishlist=False):
+        table = self._collection_table(wishlist)
         with self.connect() as db:
             db.row_factory = sqlite3.Row
-            return [dict(row) for row in db.execute("""
-                SELECT id, name, year, header_art, saved_at FROM library ORDER BY saved_at DESC, id
+            return [dict(row) for row in db.execute(f"""
+                SELECT id, name, year, header_art, saved_at FROM {table} ORDER BY saved_at DESC, id
             """)]
 
-    def library_contains(self, key):
+    def library_contains(self, key, *, wishlist=False):
+        table = self._collection_table(wishlist)
         with self.connect() as db:
-            return db.execute("SELECT 1 FROM library WHERE id=?", (key,)).fetchone() is not None
+            return db.execute(f"SELECT 1 FROM {table} WHERE id=?", (key,)).fetchone() is not None
 
-    def save_library_game(self, game):
-        self.add_library_games([game])
+    def save_library_game(self, game, *, wishlist=False):
+        self.add_library_games([game], wishlist=wishlist)
 
-    def add_library_games(self, games):
+    def add_library_games(self, games, *, wishlist=False):
+        table = self._collection_table(wishlist)
         with self.connect() as db:
-            cursor = db.executemany("""
-                INSERT INTO library (id, name, year, header_art, saved_at) VALUES (?, ?, ?, ?, ?)
+            cursor = db.executemany(f"""
+                INSERT INTO {table} (id, name, year, header_art, saved_at) VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO NOTHING
             """, [(game["id"], game["name"], game.get("year"), game.get("header_art"), time.time()) for game in games])
             return cursor.rowcount
 
-    def remove_library_game(self, key):
+    def remove_library_game(self, key, *, wishlist=False):
+        table = self._collection_table(wishlist)
         with self.connect() as db:
-            db.execute("DELETE FROM library WHERE id=?", (key,))
+            db.execute(f"DELETE FROM {table} WHERE id=?", (key,))

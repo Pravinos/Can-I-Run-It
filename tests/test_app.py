@@ -237,6 +237,28 @@ def test_tile_verdict_matches_game_and_tracks_hardware(tmp_path):
         assert changed["results"][0]["fps"] != tile["fps"]
 
 
+def test_wishlist_is_persistent_and_independent(tmp_path):
+    item = f"/api/wishlist/{CYBERPUNK}"
+    library_item = f"/api/library/{CYBERPUNK}"
+    game = f"/games/{CYBERPUNK}"
+    with client(tmp_path, offline=True) as web:
+        page = web.get("/wishlist").text
+        assert '<a href="/wishlist" aria-current="page">Wishlist</a>' in page
+        assert 'id="library-filters"' in page
+        assert "steam-import-heading" not in page
+        assert ">Add to wishlist</span>" in web.get(game).text
+        assert web.put(item).json() == {"saved": True}
+        assert web.get(library_item).json() == {"saved": False}
+        assert web.put(library_item).json() == {"saved": True}
+    with client(tmp_path, offline=True) as web:
+        assert ">Remove from wishlist</span>" in web.get(game).text
+        assert web.get(item).json() == {"saved": True}
+        assert [g["id"] for g in web.get("/api/wishlist").json()["games"]] == [CYBERPUNK]
+        assert web.delete(item).json() == {"saved": False}
+        assert web.get("/api/wishlist").json() == {"games": []}
+        assert web.get(library_item).json() == {"saved": True}
+
+
 def test_library_persists_offline_and_survives_catalog_changes(tmp_path):
     library = "/api/library"
     steam_path = f"{library}/{CYBERPUNK}"
@@ -461,7 +483,7 @@ def test_generic_requirements_fail_or_remain_unknown_based_on_available_specs():
     assert evaluate(tier, selected_profile(inventory, {}), {})["status"] == "pass"
 
     mixed = parse("CPU: Dual Core 2.4 GHz with AVX2<br>Graphics: 2 GB VRAM or DirectX 10 support")
-    assert [row["status"] for row in evaluate(mixed, selected_profile(inventory, {}), {})["rows"]] == ["pass", "pass"]
+    assert [row["status"] for row in evaluate(mixed, selected_profile({**inventory, "cpu_features": {"avx2": True}}, {}), {})["rows"]] == ["pass", "pass"]
 
 
 def test_compatibility_alternatives_and_drive():
@@ -843,11 +865,13 @@ def test_unlabelled_mandatory_requirements(requirement, expected):
 
 
 @pytest.mark.parametrize("feature", ["AVX", "AVX2", "SSE 4.2"])
-def test_cpu_instruction_requirements_do_not_affect_compatibility(feature):
+def test_cpu_instruction_requirements(feature):
     tier = parse(f"Processor: AMD Ryzen 5 1600 ({feature} required)")
-    result = evaluate(tier, PROFILE, {})
-    assert result["status"] == "pass"
-    assert [row["requirement"] for row in result["rows"]] == ["AMD Ryzen 5 1600"]
+    flag = feature.lower().replace(" ", "").replace(".", "")
+    for value, expected in [(True, "pass"), (False, "fail"), (None, "unknown")]:
+        result = evaluate(tier, {**PROFILE, "cpu_features": {flag: value}}, {})
+        assert result["status"] == expected
+        assert feature in result["rows"][0]["requirement"]
 
 
 @pytest.mark.parametrize(("text", "expected"), [
@@ -1000,3 +1024,65 @@ def test_fpshq_slow_lookup_timeout_and_transient_retry(tmp_path):
 
     assert asyncio.run(lookup()) == []
     assert len(attempts) == 2
+
+
+def test_platform_requirements_and_recommended_inference():
+    from app.main import compatibility
+
+    minimum = parse("CPU: Desktop: Intel Core i3-530 or AMD FX-4100<br>"
+                    "Laptop: Intel Core i3-330M or AMD A6-5200 & SSSE3")
+    recommended = parse("CPU: Desktop: Intel Core i5-9600 or AMD Ryzen 5 2600 "
+                        "Laptop: Intel Core i5-1035G7 or AMD Ryzen 7 3750H")
+    game = {"tiers": {"minimum": minimum, "recommended": recommended}, "partial": False}
+    profile = {"device": "desktop", "cpu": "AMD Ryzen 5 5600 6-Core Processor", "cpu_features": {"ssse3": True}}
+    scores = {"cpu": {"ryzen 5 5600": [{"score": 200}], "ryzen 5 2600": [{"score": 100}]}}
+    row = compatibility(game, profile, scores)["minimum"]["rows"][0]
+    assert row["status"] == "pass" and "Inferred" in row["score_source"]
+    assert "Laptop:" in row["requirement"]
+    for flag, status in [(False, "fail"), (None, "unknown")]:
+        pc = {**profile, "cpu_features": {"ssse3": flag}}
+        assert compatibility(game, pc, scores)["minimum"]["status"] == status
+    scores["cpu"]["fx 4100"] = [{"score": 90}]
+    assert compatibility(game, profile, scores)["minimum"]["rows"][0]["score_source"] == "FPSHQ"
+    laptop = {**profile, "gpu_selection": "laptop"}
+    assert compatibility(game, laptop, scores)["minimum"]["status"] == "unknown"
+    assert evaluate(minimum, {**laptop, "cpu": "AMD A6-5200"}, {})["status"] == "pass"
+    scores["cpu"]["fx 4100"][0]["score"] = 300
+    assert compatibility(game, profile, scores)["minimum"]["status"] == "unknown"
+
+
+def test_platform_gpu_alternatives_and_shared_memory():
+    tier = parse("GPU: Desktop: NVIDIA GeForce RTX 2060 or AMD Radeon RX 5600 XT "
+                 "Laptop: NVIDIA GeForce RTX 2060 Mobile or AMD Radeon RX 6600M 2 GiB VRAM")
+    pc = {"device": "desktop", "gpu": {"name": "AMD Radeon RX 5600 XT", "vram": 4 * GIB}}
+    assert evaluate(tier, pc, {})["status"] == "pass"
+    assert evaluate(tier, {**pc, "device": "laptop"}, {})["status"] == "unknown"
+    pc["gpu"]["vram"] = GIB
+    assert evaluate(tier, pc, {})["status"] == "fail"
+
+
+def test_gpu_memory_alternatives_use_bundled_model_range():
+    tier = parse("GPU: Nvidia GTX 1060 (6 GB) / AMD Radeon RX 580 (8 GB)")
+    rankings = {"offline": reference_scores()}
+    gpu = {"name": "NVIDIA GeForce GTX 1660 SUPER", "vram": 6 * GIB}
+    [row] = evaluate(tier, {"gpu": gpu}, rankings)["rows"]
+    assert row["status"] == "pass" and row["score_source"] == "PCGameBenchmarks"
+    assert all(text in row["reason"] for text in ("GTX 1060", "10,055", "26%", "6 GB VRAM"))
+    assert evaluate(tier, {"gpu": {**gpu, "vram": 4 * GIB}}, rankings)["status"] == "fail"
+    assert evaluate(tier, {"gpu": {**gpu, "vram": None}}, rankings)["status"] == "unknown"
+    [unknown] = evaluate(tier, {"gpu": gpu}, {})["rows"]
+    assert unknown["status"] == "unknown" and "exceeds your score" not in unknown["reason"]
+
+
+def test_gpu_missing_variant_requires_consistent_scores_and_prefers_exact():
+    tier = parse("Graphics: RTX 2060 (8GB)")
+    profile = {"gpu": {"name": "RTX 3060", "vram": 12 * GIB}}
+    actual, target = gpu_identity("RTX 3060"), gpu_identity("RTX 2060")
+    scores = {"gpu": {actual: [{"score": 110}], target: [
+        {"score": 100, "vram": 6 * GIB}, {"score": 120, "vram": 12 * GIB}]}}
+    for score, expected in [(110, "unknown"), (130, "pass"), (90, "fail")]:
+        scores["gpu"][actual][0]["score"] = score
+        assert evaluate(tier, profile, scores)["status"] == expected
+    scores["offline"] = {"gpu": {actual: [{"score": 130}], target: [{"score": 100, "vram": 8 * GIB}]}}
+    [row] = evaluate(tier, profile, scores)["rows"]
+    assert row["status"] == "pass" and row["score_source"] == "PCGameBenchmarks"
