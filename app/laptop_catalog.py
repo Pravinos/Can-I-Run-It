@@ -81,6 +81,13 @@ def parse_specs(html, candidate, retrieved_at):
     gpu = component("graphics adapter", gpu_identity)
     if not cpu or not gpu or gpu_identity(gpu)[1] not in {"mobile", "integrated"}:
         raise LaptopCatalogError("This listing does not identify a supported laptop CPU and GPU precisely enough to import.")
+    processor = plain(fields.get("processor"))
+    counts = re.findall(r"\b(\d+)\s*(?:physical\s+)?cores?\b", processor, re.I)
+    cores = int(counts[0]) if len(counts) == 1 and 0 < int(counts[0]) <= 256 else None
+    clocks = re.findall(r"\b(\d+(?:[.,]\d+)?)\s*(GHz|MHz)\b", processor, re.I)
+    speeds = [round(float(n.replace(",", ".")) * (1000 if unit.lower() == "ghz" else 1))
+              for n, unit in clocks if len(n) <= 8]
+    clock = max((speed for speed in speeds if 100 <= speed <= 10000), default=None)
     gpu_text = plain(fields.get("graphics adapter"))
     memory = re.search(r"\b(\d+(?:\.\d+)?)\s*(GB|MB)\s+VRAM\b", gpu_text, re.I)
     vram = float(memory[1]) / (1024 if memory[2].upper() == "MB" else 1) if memory else None
@@ -94,11 +101,12 @@ def parse_specs(html, candidate, retrieved_at):
     name = plain(blocks[0].select_one(".specs_header")).split(" (")[0] or candidate["name"]
     name = name[:180]
     brand, _, model = name.partition(" ")
-    storage = plain(fields.get("storage"))
+    storage = " ".join(plain(fields.get(key)) for key in ("storage", "harddisk", "hard disk", "drive"))
     return {"id": candidate["id"], "brand": brand, "model": model or name, "sku": name,
+            "cpu_cores": cores, "cpu_clock_mhz": clock,
             "region": "Catalog configuration", "cpu": cpu, "gpu": gpu, "vram_gb": vram,
             "tgp_w": tgp, "ram_gb": ram_gb, "os": windows[0].title() if windows else "Unknown",
-            "storage_type": "SSD" if re.search(r"\b(?:SSD|NVMe)\b", storage, re.I) else None,
+            "storage_type": "SSD" if re.search(r"\b(?:SSD|NVMe|solid[- ]state)\b", storage, re.I) else None,
             "source_url": candidate["source_url"], "source_name": "Notebookcheck", "retrieved_at": retrieved_at,
             "verified_on": datetime.fromtimestamp(retrieved_at, timezone.utc).date().isoformat(),
             "configuration_note": "This is the configuration listed by Notebookcheck. Regional versions and upgrades can differ; confirm the CPU, GPU and installed RAM before saving."}

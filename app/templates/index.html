@@ -27,6 +27,7 @@
 <!doctype html>
 <html lang="en">
 <head>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
@@ -59,7 +60,6 @@
       <section class="hero panel">
         <span class="hero-glow" aria-hidden="true"></span>
         <span class="hero-dots" aria-hidden="true"></span>
-        <p class="eyebrow">Self-hosted · Runs on your hardware</p>
         {% set hero_title = 'Can your PC run it?' %}
         <h1 aria-label="{{ hero_title }}">{% for word in hero_title.split() %}<span class="hero-word" aria-hidden="true"><span>{{ word }}</span></span>{{ ' ' if not loop.last }}{% endfor %}</h1>
         <p class="intro">Check game requirements and see the FPS you can expect on your PC.</p>
@@ -84,18 +84,18 @@
           </div>
         </form>
         <div id="search-status" class="search-status visually-hidden" aria-live="polite"></div>
-      </section>
-      <section class="panel hardware-summary" aria-labelledby="hardware-heading">
-        <span class="hardware-icon">{{ icon('cpu') }}</span>
-        <div class="hardware-summary-body">
-          <h2 id="hardware-heading">Your PC</h2>
-          <div id="summary" role="status">
-            <span class="visually-hidden">Reading your hardware…</span>
-            <span class="skeleton-chips" aria-hidden="true">{{ skeleton('label') }}{{ skeleton('label') }}{{ skeleton('compact') }}</span>
+        <section class="hardware-summary" aria-labelledby="hardware-heading">
+          <span class="hardware-icon">{{ icon('cpu') }}</span>
+          <div class="hardware-summary-body">
+            <h2 id="hardware-heading">Your PC</h2>
+            <div id="summary" role="status">
+              <span class="visually-hidden">Reading your hardware…</span>
+              <span class="skeleton-chips" aria-hidden="true">{{ skeleton('label') }}{{ skeleton('label') }}{{ skeleton('compact') }}</span>
+            </div>
+            <p id="hardware-freshness" class="freshness"><span class="status-dot"></span><span>Detection time unavailable</span></p>
           </div>
-          <p id="hardware-freshness" class="freshness"><span class="status-dot"></span><span>Detection time unavailable</span></p>
-        </div>
-        <a href="/my-pc" class="button secondary">View hardware {{ icon('right') }}</a>
+          <a href="/my-pc" class="button secondary">View hardware {{ icon('right') }}</a>
+        </section>
       </section>
       <section id="recent-games-section" aria-labelledby="recent-games-heading" hidden>
         <div class="recent-heading">
@@ -123,17 +123,35 @@
       {% set wishlist = page == '/wishlist' %}
       {% set collection = 'wishlist' if wishlist else 'library' %}
       <section class="library-overview" aria-labelledby="library-heading">
-        <div class="page-heading"><div><h1 id="library-heading">{{ 'Wishlist' if wishlist else 'My Library' }}</h1><p>Compatibility and expected FPS at 1080p for {{ 'games you plan to get' if wishlist else 'your saved games' }}.</p></div></div>
+        <div class="page-heading">
+          <div>
+            <div class="collection-title"><h1 id="library-heading">{{ 'Wishlist' if wishlist else 'My Library' }}</h1><span class="desktop-only" id="collection-total"></span></div>
+            <p>Compatibility and expected FPS at 1080p for {{ 'games you plan to get' if wishlist else 'your saved games' }}.</p>
+          </div>
+          <div class="desktop-only desktop-actions">
+            {% if not wishlist %}<a class="button secondary" href="#steam-import-heading">Import from Steam</a>{% endif %}
+            <a class="button secondary" href="#comparison-heading">Compare PCs</a>
+          </div>
+        </div>
         <fieldset class="panel section-card feature-panel library-filters" id="library-filters" hidden>
           <legend class="visually-hidden">Filter and sort saved games</legend>
-          <div class="form-grid">
+          <div class="collection-tools form-grid">
+            <label><span>Search saved games</span><input id="library-search" type="search" placeholder="Game title"></label>
             {% call select_field('Compatibility') %}<select id="library-compatibility"><option value="">All verdicts</option><option value="runs">Meets recommended</option><option value="playable">Playable</option><option value="below">Below minimum</option><option value="unknown">Unverified or unavailable</option></select>{% endcall %}
+            {% call select_field('Sort by') %}<select id="library-sort" aria-describedby="library-fps-help"><option value="recent">Recently saved</option><option value="name">Title A–Z</option><option value="fps">Highest 1080p FPS</option></select>{% endcall %}
+            <button type="button" class="secondary" id="more-filters" aria-controls="extra-filters" aria-expanded="false">More filters</button>
+            <button type="button" class="secondary" id="list-view" aria-pressed="false">List view</button>
+          </div>
+          <div id="extra-filters" hidden>
+            <div class="form-grid">
             {% call select_field('Free disk space') %}<select id="library-space"><option value="">Any space</option><option value="fits">Enough space</option><option value="short">Needs space</option><option value="unknown">Space unknown</option></select>{% endcall %}
             <label><span>Minimum 1080p FPS</span><input id="library-fps" type="number" min="1" max="500" placeholder="Any FPS" aria-describedby="library-fps-help"></label>
-            {% call select_field('Sort by') %}<select id="library-sort"><option value="recent">Recently saved</option><option value="name">Title A–Z</option><option value="fps">Highest 1080p FPS</option></select>{% endcall %}
+            </div>
+            <p id="library-fps-help">FPS uses the fastest available preset at 1080p.</p>
           </div>
-          <p id="library-fps-help">FPS filtering and sorting use the fastest available preset at 1080p.</p>
-          <div class="feature-toolbar"><p id="library-filter-status" role="status"></p><button id="library-clear" class="secondary" type="button">Clear filters</button></div>
+          <div class="feature-toolbar">
+            <div class="desktop-only" id="verdict-filters" role="group" aria-label="Filter by compatibility"></div>
+            <p id="library-filter-status" role="status"></p><button id="library-clear" hidden class="secondary" type="button">Clear filters</button></div>
         </fieldset>
         <p id="library-status" class="status-message visually-hidden" role="status">Loading your {{ collection }}…</p>
         {{ game_grid_skeleton('library-skeleton', true) }}
@@ -149,7 +167,7 @@
       {% if not wishlist %}
       <section class="panel section-card feature-panel" aria-labelledby="steam-import-heading">
         <header class="feature-header">
-          <div><h2 id="steam-import-heading">Import installed Steam apps</h2><p>Choose games and apps installed through Steam on this PC.</p></div>
+          <div><h2 id="steam-import-heading" tabindex="-1">Import installed Steam apps</h2><p>Choose games and apps installed through Steam on this PC.</p></div>
           <button id="steam-scan" class="secondary" type="button">{{ icon('refresh') }} Scan Steam libraries</button>
         </header>
         <p id="steam-import-status" class="feature-status" role="status"></p>
@@ -164,7 +182,7 @@
       {% endif %}
       <section class="panel section-card feature-panel comparison-panel" aria-labelledby="comparison-heading">
         <header class="feature-header">
-          <div><h2 id="comparison-heading">Compare PC profiles</h2><p>Compare compatibility and FPS across your saved games.</p></div>
+          <div><h2 id="comparison-heading" tabindex="-1">Compare PC profiles</h2><p>Compare compatibility and FPS across your saved games.</p></div>
           <a class="button secondary" href="/my-pc#saved-profiles-heading">Manage profiles {{ icon('right') }}</a>
         </header>
         <form id="comparison-form" hidden>
@@ -190,7 +208,11 @@
         <section class="evaluation-profile" aria-labelledby="profile-heading">
           <div class="section-heading">
             <h2 id="profile-heading">Used for game checks</h2>
-            <a href="#drive-heading" id="edit-hardware" class="text-link" hidden>Edit setup {{ icon('chevron') }}</a>
+            <div class="desktop-actions">
+              <a class="text-link desktop-only" href="#saved-profiles-heading">Saved profiles</a>
+              <a class="text-link desktop-only" id="simulate-upgrade" href="#override-heading" hidden>Simulate an upgrade</a>
+              <a href="#drive-heading" id="edit-hardware" class="text-link" hidden>Customize PC {{ icon('chevron') }}</a>
+            </div>
           </div>
           <div id="profile-skeleton" class="profile-grid" aria-hidden="true">
             {% for width in ['long', 'wide', 'short'] %}
@@ -205,17 +227,19 @@
         </section>
       </section>
       <section aria-labelledby="detected-heading" id="pc-panel">
-        <div class="section-heading bare"><h2 id="detected-heading">Detected hardware</h2></div>
         <p id="pc-status" class="status-message" role="status"></p>
-        <div id="inventory-skeleton" aria-hidden="true" class="spec-grid">
-          {% for width in ['wide', 'long', 'medium', 'medium'] %}
-            <div class="panel spec-card">
-              {{ skeleton(kind='skeleton-icon') }}
-              <div class="skeleton-stack">{{ skeleton('compact', 'skeleton-small') }}{{ skeleton(width) }}</div>
-            </div>
-          {% endfor %}
-        </div>
-        <dl id="inventory" class="spec-grid" hidden></dl>
+        <details class="hardware-details">
+          <summary><h2 id="detected-heading">Detected hardware</h2></summary>
+          <div id="inventory-skeleton" aria-hidden="true" class="spec-grid">
+            {% for width in ['wide', 'long', 'medium', 'medium'] %}
+              <div class="panel spec-card">
+                {{ skeleton(kind='skeleton-icon') }}
+                <div class="skeleton-stack">{{ skeleton('compact', 'skeleton-small') }}{{ skeleton(width) }}</div>
+              </div>
+            {% endfor %}
+          </div>
+          <dl id="inventory" class="spec-grid" hidden></dl>
+        </details>
         <div id="hardware-form-skeleton" aria-hidden="true">
           <div class="panel section-card">
             {{ skeleton('label', 'skeleton-heading') }}
@@ -244,7 +268,7 @@
             <div id="drive-options" class="drive-grid" role="group" aria-labelledby="drive-heading" aria-describedby="drive-help"></div>
           </section>
           <section class="panel section-card" aria-labelledby="override-heading">
-            <h2 id="override-heading">Evaluation &amp; overrides</h2>
+            <h2 id="override-heading" tabindex="-1">Evaluation &amp; overrides</h2>
             <p>Try a different CPU, GPU or RAM capacity before an upgrade.</p>
             <div class="form-grid">
               <label><span>Evaluation GPU</span><span class="select-field"><select id="gpu-select"></select>{{ icon('chevron') }}</span></label>
@@ -256,13 +280,21 @@
             </div>
             <p id="simulation-help">Enter a GPU model override to set its VRAM and DirectX support. Game compatibility uses VRAM for GPU checks.</p>
             <p id="ram-override-help">RAM is system memory, separate from GPU VRAM. Leave blank to use detected RAM.</p>
+            <div id="upgrade-preview" class="desktop-only" hidden>
+              <h3>Unsaved hardware changes</h3>
+              <table>
+                <thead><tr><th>Component</th><th>Current setup</th><th>After saving</th></tr></thead>
+                <tbody></tbody>
+              </table>
+              <p>Save hardware to use these settings for game checks. Your physical PC stays unchanged.</p>
+            </div>
             <div class="actions"><button type="submit" class="primary">Save hardware</button><button type="button" class="secondary" id="reset">Reset overrides</button><a href="/" class="text-link" id="hardware-return"><span>Find a game</span>{{ icon('right') }}</a></div>
           </section>
         </form>
       </section>
       <section class="panel section-card feature-panel" aria-labelledby="saved-profiles-heading">
         <header class="feature-header">
-          <div><h2 id="saved-profiles-heading">Saved PC profiles</h2><p>Keep your current setup or add a gaming laptop to check and compare.</p></div>
+          <div><h2 id="saved-profiles-heading" tabindex="-1">Saved PC profiles</h2><p>Keep your current setup or add a gaming laptop to check and compare.</p></div>
           <a class="button secondary" href="/library#comparison-heading">Compare in My Library {{ icon('right') }}</a>
         </header>
         <details id="laptop-picker" class="laptop-picker">
@@ -303,7 +335,7 @@
     {% elif page == '/settings' %}
       <div class="page-heading"><div><h1>Settings</h1><p>Manage data sources and check Groq availability.</p></div><button class="primary" id="refresh" type="button">{{ icon('refresh') }} Refresh data</button></div>
       <section class="panel settings-panel" aria-labelledby="sources-heading">
-        <div class="section-heading"><h2 id="sources-heading">Data sources</h2></div>
+        <div class="section-heading"><h2 id="sources-heading">Data sources</h2><span id="source-summary" class="desktop-only" role="status"></span></div>
         {{ settings_skeleton('sources-skeleton', ['medium', 'wide', 'short', 'medium']) }}
         <dl id="sources" class="settings-specs" hidden></dl>
         <p id="settings-status" class="status-message visually-hidden" role="status">Loading data sources and app services…</p>
@@ -321,9 +353,13 @@
           {% for collection, saved in [('library', library_saved), ('wishlist', wishlist_saved)] %}
             <button id="game-{{ collection }}-action" class="collection-action" type="button" data-saved="{{ 'true' if saved else 'false' }}" disabled>
               <svg class="icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+                {% if collection == 'wishlist' %}
+                <path d="M10 17 2.8 9.6C-1 5 5.2 0 10 5.3 14.8 0 21 5 17.2 9.6Z"/>
+                {% else %}
                 <path d="M5 3.5h10v13l-5-3-5 3z"/>
                 <path class="library-icon-add" d="M10 6.5v5M7.5 9h5"/>
                 <path class="library-icon-saved" d="m7.5 9 1.5 1.5 3.5-3.5"/>
+                {% endif %}
               </svg>
               <span>{{ 'Remove from' if saved else 'Add to' }} {{ collection }}</span>
             </button>
@@ -404,7 +440,13 @@
           </div>
           <div class="fps-target-control"><label>Target FPS<input id="fps-target" type="number" min="1" max="500" value="60" list="fps-target-options" aria-describedby="fps-target-help"></label>
             <datalist id="fps-target-options"><option value="30"><option value="60"><option value="120"><option value="144"></datalist>
+            <div class="desktop-only" id="target-shortcuts" role="group" aria-label="Common FPS targets"></div>
             <p id="fps-target-help">Choose a target to highlight the highest preset that reaches it.</p><p id="fps-target-result" role="status"></p></div>
+          <details class="desktop-only" id="fps-guide">
+            <summary>How to read these numbers</summary>
+            <p><strong>Measured</strong> values come from benchmark runs. Check the CPU match and source for each preset. <strong>Estimated</strong> values are predictions and may differ from actual performance.</p>
+            <p>For a range, the lower number must reach your target for the preset to qualify. A high FPS estimate does not guarantee that the game will launch.</p>
+          </details>
           <ul class="fps-legend" aria-label="Frame rate guide"><li class="pass">60+ smooth</li><li class="unknown">30–59 playable</li><li class="fail">Under 30 choppy</li></ul>
           <div id="fps-results" aria-live="polite"></div>
           <button id="fps-retry" class="secondary" type="button" hidden>Retry FPS lookup</button>

@@ -2,7 +2,7 @@
 
 Check whether your Windows PC meets a game's minimum and recommended requirements. When performance data is available, compare expected frame rates at 1080p, 1440p, and 4K. The app runs locally in your browser, detects your hardware and free disk space, and lets you save games and compare PC profiles before upgrading.
 
-![Games screen with title search, the selected PC, and recent searches for Hades II, PUBG: BATTLEGROUNDS, and Clair Obscur: Expedition 33](docs/screenshots/games.png)
+![Games screen with title search, the selected PC, and a recent Hades check, and new Steam releases](docs/screenshots/games.png)
 
 ## Get started on Windows
 
@@ -34,7 +34,7 @@ If PowerShell blocks the launcher script, start the server directly and open the
 2. Open **Games** and search for a title such as **Hades**. If it’s missing from the catalog, paste its Steam store link and select **Check this game** in online mode.
 3. Open the game and read the **Minimum** and **Recommended** verdicts. The **Requirements** table shows which parts meet each tier and which need a closer look.
 4. Under **Expected FPS**, select **1080p**, **1440p**, or **4K** and compare the graphics presets.
-5. Select **Add to library** to keep the game in **My Library** for later.
+5. Select **Add to library** to save the game or **Add to wishlist** to track a game you’re considering.
 
 <details>
 <summary>See the My PC screen</summary>
@@ -48,23 +48,36 @@ If PowerShell blocks the launcher script, start the server directly and open the
 | Where | What you can do and see |
 | --- | --- |
 | **Games** | Search by title or paste a Steam store link. **Recent searches** lists games you’ve opened. Browse **Top new releases on Steam** and **Most played on Steam** when chart data is available. |
-| **Game page** | Compare your hardware against each requirement, review available FPS by resolution and preset, and save the game to **My Library**. |
+| **Game page** | Compare your hardware against each requirement, review available FPS by resolution and preset, and save the game to **My Library** or **Wishlist**. |
 | **My Library** | Filter saved games by compatibility, free disk space, or 1080p FPS. Import installed Steam titles or compare two saved PC profiles across your library. |
+| **Wishlist** | Check games before you buy, compare saved PCs, and move games into your library. |
 | **My PC** | Review detected hardware, choose an install drive, simulate an upgrade, and manage saved desktop and laptop profiles. |
 | **Settings** | Check source versions, update times, network mode, and Groq availability. Use **Refresh data** online to update the catalog, FPS benchmarks, and online hardware scores. A failed refresh keeps the last usable data. |
 
 The app scans the Windows PC running the server for CPU, GPU, dedicated video memory, RAM, Windows version, and local drive information. Automatic GPU selection uses the adapter with the most dedicated video memory. In **My PC**, you can choose a different adapter or simulate an upgrade with CPU, GPU, and RAM overrides. Leave the RAM override blank to use detected RAM. You can also specify dedicated video memory and DirectX support for an overridden GPU. Select **Rescan** to refresh detection or **Reset overrides** to clear simulated values.
 
-## My Library
+## My Library and Wishlist
 
-Open **My Library** to see saved games and their compatibility and 1080p FPS for the active setup. Select a card to return to its full results.
+**My Library** and **Wishlist** are separate collections saved on this PC. A game can appear in both. Open either collection to see compatibility and 1080p FPS for the active setup. Select a game to see its full results.
+
+![Wishlist in list view with Move to library and the PC comparison controls](docs/screenshots/wishlist.png)
+
+Choose **Move to library** on a wishlist entry to save it in My Library and remove it from Wishlist. To keep it in both, open the game and choose **Add to library** instead.
+
+### Find a saved game
+
+- Search by title or select a compatibility verdict. On desktop, the counts show how many games match each verdict. Select **List view** to switch between cards and a compact list.
+- Open **More filters** to check free disk space or set a minimum 1080p FPS. **Clear filters** restores the full collection.
 
 ![My Library with compatibility, disk-space and FPS filters, sorting, and saved game cards](docs/screenshots/my-library.png)
 
 - Cards show **RUNS**, **PLAYABLE**, or **BELOW MIN**. The **≈** symbol marks an FPS estimate. **PARTIAL DATA**, **UNVERIFIED**, and **UNAVAILABLE** identify incomplete requirements, unresolved checks, and missing data.
 - Remove a game with its card's **×** button or **Remove from library** on the game page. Saved games persist in the local database. **Recent searches** stays in the browser and has its own remove controls.
-- Filter your library by compatibility, available disk space, or minimum 1080p FPS. Sort by recently saved, title, or highest 1080p FPS. FPS filters and sorting use the fastest available preset and the lower end of any range. The disk space filter compares the selected drive's free space with the listed minimum space.
-- To bring in installed Steam titles, choose **Scan Steam libraries**, select the titles you want, and add them to your library. The scan reads installation manifests on this PC and works offline. Some installed Steam apps may have no compatibility data.
+- Sort by recently saved, title, or highest 1080p FPS. FPS filters and sorting use the fastest available preset and the lower end of any range. The disk space filter compares the selected drive's free space with the listed minimum space.
+
+### Import installed Steam games
+
+In **My Library**, select **Import from Steam**, then **Scan Steam libraries**, select the titles you want, and add them to your library. The scan reads installation manifests on this PC and works offline. Some installed Steam apps may have no compatibility data.
 
 ## Saved PC profiles and upgrade comparisons
 
@@ -72,7 +85,7 @@ In **My PC**, save your hardware settings, then enter a name under **Saved PC pr
 
 You can rename or delete a profile. **Load overrides** applies its CPU, GPU, RAM override, and drive settings to this PC. The app uses this PC’s Windows details and falls back to detected RAM if the profile was saved without a RAM override. Comparisons use the saved snapshot.
 
-In **My Library**, select two profiles under **Compare PC profiles**, choose a resolution, and select **Compare library**. Use the game tabs or the previous and next arrows to see minimum and recommended verdicts and Low, Medium, High, and Ultra FPS side by side. Check the FPS source and benchmark CPU labels when interpreting a difference. Expand **Snapshot details** to see when each profile was saved, its Windows version, and its captured free space.
+Open **My Library** or **Wishlist** and select **Compare PCs**. Choose a **Baseline**, a **Candidate**, and a resolution. Select **Compare library** or **Compare wishlist** to check the games in that collection. Use the game tabs or the previous and next arrows to see minimum and recommended verdicts and Low, Medium, High, and Ultra FPS side by side. Check the FPS source and benchmark CPU labels when interpreting a difference. Expand **Snapshot details** to see when each profile was saved, its Windows version, and its captured free space.
 
 ![PC profile comparison with horizontal game tabs, separate hardware cards, and compatibility and FPS results](docs/screenshots/profile-comparison.png)
 
@@ -89,7 +102,7 @@ In **My Library**, select two profiles under **Compare PC profiles**, choose a r
 
 In **My PC → Saved PC profiles → Add a gaming laptop**, choose **Notebookcheck · Online**, enter a model such as **MSI Cyborg 15 A13VF**, and select **Search laptops**. Open a result to confirm its CPU and GPU, adjust installed RAM and Windows if needed, and select **Create laptop profile**. Enter the free space on the planned install drive if you know it.
 
-Select **Use for game checks** on the saved laptop to use its complete snapshot throughout Games and My Library. **Use this PC** returns to the host's saved hardware settings. Rescanning does not replace an active laptop. Deleting the active laptop returns checks to this PC. Laptop profiles also work in side-by-side comparisons, and saving the current profile while a laptop is active preserves its laptop metadata.
+Select **Use for game checks** on the saved laptop to use its complete snapshot throughout Games, My Library, and Wishlist. **Use this PC** returns to the host's saved hardware settings. Rescanning does not replace an active laptop. Deleting the active laptop returns checks to this PC. Laptop profiles also work in side-by-side comparisons, and saving the current profile while a laptop is active preserves its laptop metadata.
 
 Online search uses [Notebookcheck's public laptop catalog](https://www.notebookcheck.net/Laptop-Search.8223.0.html), with **no account or API key**. Coverage is limited to its listings, and a listed configuration may differ from your regional SKU or upgraded hardware. The review shows the source link and retrieval time. Search results and loaded specs are cached locally; previously retrieved data remains available offline or during an outage and is labeled accordingly. Saved profiles keep their own copy. This is a public website integration, so upstream layout changes or access restrictions can temporarily interrupt live search.
 
@@ -112,7 +125,11 @@ The Hades detail page shows the overall result, the minimum and recommended verd
 
 ![Hades detail page showing the overall verdict and the minimum and recommended requirements table](docs/screenshots/game-results.png)
 
-**Requirements** compares your PC with the game's minimum and recommended specs for CPU, GPU, RAM, OS, and storage. GPU checks include listed video memory, and storage checks use the install drive you selected. Graphics APIs and additional notes are outside the compatibility verdict.
+**Requirements** compares your PC with the game's minimum and recommended specs for CPU, GPU, RAM, OS, and storage. GPU checks include listed video memory. For requirements such as **Quad Core 2.4 GHz**, the app checks physical core count and clock speed. When detected values are missing, it can use imported laptop specs or published values for the six starter CPUs. A listed maximum clock is a peak rating.
+
+**Storage** compares required space with free space on the selected drive. For example, 150 GB free passes a 60 GB requirement even when the listing says **60 SSD GB**. Drive type does not affect the verdict. Missing capacity or free space leaves the check unverified.
+
+Standalone graphics API and additional notes fields are excluded from the verdict.
 
 - **Meets** means your hardware passed that check. **Below** points to a requirement your hardware falls short of.
 - **Matches available requirements** means all listed checks passed for a game with partial catalog data.
@@ -123,6 +140,8 @@ The Hades detail page shows the overall result, the minimum and recommended verd
 ![Hades at 1080p with estimated FPS for each graphics preset, a 60 FPS target, and model cap labels](docs/screenshots/expected-fps.png)
 
 The app uses matching GPU measurements first, then available online forecasts or bundled reference estimates. Laptop profiles use their mobile GPU identity. If the panel offers **Retry FPS lookup**, select it to check the current resolution again.
+
+Select **Compare presets** in the game summary to jump to **Expected FPS**. Choose **30**, **60**, **120**, or **144** for a quick target, or enter your own.
 
 The on-screen guide marks 60 FPS or higher as **smooth**, 30–59 FPS as **playable**, and under 30 FPS as **choppy**. **Target FPS** defaults to 60 and accepts any whole number from 1 to 500. The graph marker and preset recommendation follow that target at the selected resolution, using the lower end of FPS ranges. The browser remembers the target across games. Actual FPS can vary with game settings and system conditions.
 
@@ -161,8 +180,8 @@ Restart the app in online mode. The launcher and direct Uvicorn starts both read
 | --- | --- |
 | [PCGameBenchmarks](https://huggingface.co/datasets/pcgamebenchmarks/pc-game-system-requirements-fps) | Bundled game catalog, GPU scores, and 1080p High reference estimates from the 2026-11-01 snapshot (revision `d3f7aef`). Other presets and resolutions for matching reference GPUs use the [published scaling methodology](https://pcgamebenchmarks.com/methodology). A cap marker or range shows the effect of a capped reference value. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0) |
 | [Steam Store](https://store.steampowered.com/) | Publisher-supplied requirements fetched on demand and cached for seven days. Steam charts supply new releases and most-played games. |
-| [Riot Games](https://support.riotgames.com/en-us/league-of-legends/performance/minimum-and-recommended-system-requirements-league-of-legends) | Publisher requirements and graphics targets for League of Legends. |
 | [Open GPU Benchmarks](https://opengpubenchmarks.com/license/) | Bundled FPS measurements from release `1.20.0.0` (commit `e054676c28ab`, generated 2026-11-22). [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [Notebookcheck](https://www.notebookcheck.net/Laptop-Search.8223.0.html) | Online laptop configurations. The [bundled CPU specifications](app/compatibility.py) link to Intel and AMD for physical core counts and maximum clock speeds. |
 | [Geekbench Browser](https://browser.geekbench.com/processor-benchmarks) | Bundled single-core reference scores for approximate CPU comparisons. Per-model links are in [data/cpu-reference.csv](data/cpu-reference.csv). |
 | [Blender Open Data](https://opendata.blender.org/download/) | Bundled CPU rendering scores derived from the 2026-11-26 CC0 snapshot. Each model has at least three complete Windows CPU-only runs per included release series. Blender 4.5 and 3.6 scores stay on separate scales, with 4.5 preferred. |
 | [FPSHQ](https://fpshq.com/en/api-docs/) | Optional online hardware rankings and FPS forecasts. Forecasts are cached for one hour. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |

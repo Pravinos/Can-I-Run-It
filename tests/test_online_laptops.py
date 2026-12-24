@@ -117,3 +117,15 @@ def test_untrusted_ids_redirects_and_oversized_responses_are_not_followed(tmp_pa
         assert len(calls) == 1
     with client(tmp_path, lambda request: httpx.Response(200, content=b"x" * 2_000_001, headers={"Content-Type": "text/html"})) as web:
         assert web.get("/api/laptops?source=online&q=Oversize").status_code == 503
+
+
+def test_import_processor_and_drive_details():
+    from app.laptops import LaptopProfileRequest, laptop_snapshot
+
+    html = SPECS.replace("10 cores", "10 cores / 16 threads, 2.4 - 4.9 GHz").replace(
+        "Operating System", "Harddisk").replace("Microsoft Windows 11 Home", "512 GB NVMe")
+    item = parse_specs(html, CANDIDATE, time.time())
+    profile = laptop_snapshot(item, LaptopProfileRequest(**BODY))["profile"]
+    assert profile["cpu_cores"] == 10
+    assert profile["cpu_clock_mhz"] == 4900
+    assert profile["drive"]["media"] == "SSD"

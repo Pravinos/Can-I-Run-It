@@ -162,6 +162,7 @@ def cpu_identity(value):
 
 
 def size(value):
+    value = re.sub(r"(?<=\d)\s*(?:SSD|HDD|NVMe)\s+(?=[tgm]i?b\b)", " ", value, flags=re.I)
     match = re.search(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(tib|tb|gib|gb|mib|mb)\b", value, re.I)
     if not match:
         return None
@@ -340,23 +341,37 @@ def _all_required(states):
     return False if False in states else (None if None in states else True)
 
 
+# Physical cores and maximum boost MHz for the bundled laptop processors.
+CPU_LIMITS = {
+    "i7 13620h": (10, 4900),  # https://www.intel.com/content/www/us/en/products/sku/232130/intel-core-i713620h-processor-24m-cache-up-to-4-90-ghz/specifications.html
+    "i7 13650hx": (14, 4900),  # https://www.intel.com/content/www/us/en/products/sku/232101/intel-core-i713650hx-processor-24m-cache-up-to-4-90-ghz/specifications.html
+    "i5 13420h": (8, 4600),  # https://www.intel.com/content/www/us/en/products/sku/232173/intel-core-i513420h-processor-12m-cache-up-to-4-60-ghz/specifications.html
+    "i7 12650h": (10, 4700),  # https://www.intel.com/content/www/us/en/products/sku/226066/intel-core-i712650h-processor-24m-cache-up-to-4-70-ghz/specifications.html
+    "ryzen 7 7735hs": (8, 4750),  # https://www.amd.com/en/products/processors/laptop/ryzen/7000-series/amd-ryzen-7-7735hs.html
+    "ryzen 9 7945hx": (16, 5400),  # https://www.amd.com/en/products/processors/laptop/ryzen/7000-series/amd-ryzen-9-7945hx.html
+}
+
+
 def _cpu_specs(requirement, profile):
     spec = CPU_SPECS.fullmatch(requirement.strip())
     if not spec or not spec[0]:
         return None
 
     checks, details = [], []
+    cores_ref, clock_ref = CPU_LIMITS.get(cpu_identity(profile.get("cpu") or ""), (None, None))
+    laptop = profile.get("gpu_selection") == "laptop"
     if spec["cores"]:
         cores = spec["cores"].casefold()
         required = int(cores) if cores.isdigit() else CORE_COUNTS[cores]
-        actual = profile.get("cpu_cores")
+        actual = profile.get("cpu_cores") or cores_ref
         checks.append(actual >= required if actual else None)
-        details.append(f"{actual} physical cores detected" if actual else "Physical core count unavailable")
+        details.append(f"{actual} physical cores" if actual else "Physical core count unavailable")
     if spec["clock"]:
         required = Decimal(spec["clock"]) * (1000 if spec["unit"].casefold() == "ghz" else 1)
-        actual = profile.get("cpu_clock_mhz")
+        actual = profile.get("cpu_clock_mhz") or clock_ref
+        source = "listed maximum" if laptop or not profile.get("cpu_clock_mhz") else "reported by Windows"
         checks.append(actual >= required if actual else None)
-        details.append(f"{actual / 1000:g} GHz reported by Windows" if actual else "CPU clock speed unavailable")
+        details.append(f"{actual / 1000:g} GHz {source}" if actual else "CPU clock speed unavailable")
     return _all_required(checks), ". ".join(details) + "."
 
 
@@ -405,20 +420,6 @@ def _os(requirement, profile):
     if re.search(r"\bonly\b", requirement, re.I):
         return float(current[1]) in wanted
     return float(current[1]) >= min(wanted)
-
-
-def _storage(requirement, drive):
-    required = size(requirement)
-    available = drive.get("free")
-    space = available >= required if required is not None and available is not None else None
-    mandatory_storage = re.sub(r"(?:SSD|solid.state drive)\s+(?:is\s+)?(?:recommended|optional)", "", requirement, flags=re.I)
-    mandatory_storage = re.sub(r"(?:recommended|optional)\s+(?:SSD|solid.state drive)", "", mandatory_storage, flags=re.I)
-    if re.search(r"\bSSD\b|\bsolid.state\b", mandatory_storage, re.I):
-        media = drive.get("media")
-        if media == "HDD" or space is False:
-            return False
-        return True if media == "SSD" and (space is True or required is None) else None
-    return space
 
 
 def _row(key, required, current, state, approximate=None, reason=None):
@@ -542,8 +543,11 @@ def evaluate(tier, profile, rankings, partial=False, recommended=None):
                 requirement += " (64-bit)"
             rows.append(_row(key, requirement, profile.get("os"), _os(requirement, profile)))
         elif key == "storage":
-            row = _row(key, requirement, " · ".join(filter(None, [drive.get("id"), quantity(drive.get("free")), drive.get("media")])), _storage(requirement, drive))
-            row["space"] = {"needed": size(requirement), "free": drive.get("free")}
+            needed, free = size(requirement), drive.get("free")
+            state = free >= needed if free is not None and needed is not None else None
+            current = " · ".join(filter(None, [drive.get("id"), quantity(free), drive.get("media")]))
+            row = _row(key, requirement, current, state)
+            row["space"] = {"needed": needed, "free": free}
             rows.append(row)
     statuses = {row["status"] for row in rows}
     status = "fail" if "fail" in statuses else ("unknown" if "unknown" in statuses or partial else "pass")

@@ -38,7 +38,7 @@ def search_laptops(query):
 
 def laptop_snapshot(item, body):
     # Unknown capabilities remain unknown; never copy them from the host PC.
-    profile = {"cpu": item["cpu"], "cpu_cores": None, "cpu_clock_mhz": None,
+    profile = {"cpu": item["cpu"], "cpu_cores": item.get("cpu_cores"), "cpu_clock_mhz": item.get("cpu_clock_mhz"),
                "gpu": {"id": None, "name": item["gpu"], "vram": round(item["vram_gb"] * GIB) if item["vram_gb"] is not None else None,
                        "tgp_w": item["tgp_w"], "dx10": None, "dx11": None, "dx12": None},
                "gpu_selection": "laptop", "ram": body.ram_gb * GIB,

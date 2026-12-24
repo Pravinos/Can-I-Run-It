@@ -159,6 +159,9 @@ function renderTileVerdict(slot, id, result, index) {
     if (play) animateNumber(digits, fps, {delay, format: formatFps});
   }
   slot.replaceChildren(badge);
+  if (result && slot.closest("#library-games")) {
+    slot.dispatchEvent(new CustomEvent("tile-verdict", {bubbles: true, detail: result}));
+  }
   if (play) motion(badge, [{opacity: 0, transform: "scale(.9)"}, {opacity: 1, transform: "scale(1)"}],
     "dur-nav", {delay, easing: motionToken("ease-pop"), fill: "backwards"});
 }
@@ -197,12 +200,17 @@ function renderGameCards(list, games, description, artwork, remove, knownVerdict
         revealOnScroll(item, index, artwork === "recent-art" ? "translateX(-8px)" : "translateY(12px)", "stagger-short");
       }
       if (knownVerdicts?.has(game.id)) renderTileVerdict(slot, game.id, knownVerdicts.get(game.id), index);
-      else whenVisible(card, () => {
-        slot.firstElementChild?.classList.add("near-tile");
-        if (!verdictQueue.has(game.id)) verdictQueue.set(game.id, []);
-        verdictQueue.get(game.id).push({slot, index});
-        if (verdictFrame === undefined) verdictFrame = requestAnimationFrame(flushTileVerdicts);
-      });
+      else {
+        const queueVerdict = () => {
+          slot.firstElementChild?.classList.add("near-tile");
+          if (!verdictQueue.has(game.id)) verdictQueue.set(game.id, []);
+          verdictQueue.get(game.id).push({slot, index});
+          if (verdictFrame === undefined) verdictFrame = requestAnimationFrame(flushTileVerdicts);
+        };
+        // One batch can supply all desktop filter counts for a small collection.
+        if (artwork === "library-art" && games.length <= 20 && matchMedia("(min-width: 1024px)").matches) queueVerdict();
+        else whenVisible(card, queueVerdict);
+      }
     }
     card.append(body);
     item.append(card);
@@ -212,6 +220,13 @@ function renderGameCards(list, games, description, artwork, remove, knownVerdict
       button.setAttribute("aria-label", "Remove " + game.name + " from " + remove.collection);
       button.addEventListener("click", () => remove.run(game, item, button));
       item.append(button);
+      if (remove.collection === "wishlist") {
+        const move = text("button", "Move to library", "secondary move-game");
+        move.type = "button";
+        move.setAttribute("aria-label", "Move " + game.name + " to library");
+        move.addEventListener("click", () => remove.run(game, item, move, true));
+        item.append(move);
+      }
     }
     return item;
   });
@@ -302,6 +317,62 @@ function libraryPage(collection) {
   const fps = byId("library-fps");
   const sort = byId("library-sort");
   const filterStatus = byId("library-filter-status");
+  const search = byId("library-search");
+  const clear = byId("library-clear");
+  const more = byId("more-filters");
+  const extra = byId("extra-filters");
+  const view = byId("list-view");
+  const desktop = matchMedia("(min-width: 1024px)");
+  const quick = byId("verdict-filters");
+  const tileResults = new Map();
+  for (const option of compatibility.options) {
+    const button = text("button", option.value === "unknown" ? "Unverified" : option.value ? option.textContent : "All");
+    button.type = "button";
+    button.value = option.value;
+    button.append(text("span"));
+    button.addEventListener("click", () => {
+      compatibility.value = option.value;
+      filterGames();
+    });
+    quick.append(button);
+  }
+  function updateCounts() {
+    if (!desktop.matches) return;
+    const scores = metrics || tileResults;
+    const counts = new Map();
+    const complete = games.every(({id}) => scores.has(id));
+    if (complete) {
+      for (const {id} of games) {
+        const status = scores.get(id).status;
+        counts.set(status, (counts.get(status) || 0) + 1);
+      }
+    }
+    for (const button of quick.children) {
+      const count = button.value ? counts.get(button.value) || 0 : games.length;
+      button.lastElementChild.textContent = !button.value || complete ? String(count) : "";
+      button.setAttribute("aria-pressed", String(button.value === compatibility.value));
+    }
+  }
+  list.addEventListener("tile-verdict", ({detail}) => {
+    tileResults.set(detail.appId, detail);
+    updateCounts();
+  });
+  desktop.addEventListener("change", updateCounts);
+  more.addEventListener("click", () => {
+    extra.hidden = !extra.hidden;
+    more.setAttribute("aria-expanded", String(!extra.hidden));
+  });
+  view.addEventListener("click", () => {
+    view.setAttribute("aria-pressed", String(list.classList.toggle("compact-list")));
+  });
+  search.addEventListener("input", filterGames);
+  function updateControls() {
+    updateCounts();
+    byId("collection-total").textContent = games.length + (games.length === 1 ? " game" : " games");
+    const count = Number(Boolean(space.value)) + Number(Boolean(fps.value || !fps.validity.valid));
+    more.textContent = count ? "More filters (" + count + ")" : "More filters";
+    clear.hidden = !(search.value || compatibility.value || count || sort.value !== "recent");
+  }
   let games = [];
   let metrics;
   let pending;
@@ -309,7 +380,10 @@ function libraryPage(collection) {
 
   function draw() {
     const threshold = fps.validity.valid ? Number(fps.value) : 0;
-    const matches = games.filter(({id}) => {
+    updateControls();
+    const query = search.value.trim().toLowerCase();
+    const matches = games.filter(({id, name}) => {
+      if (!name.toLowerCase().includes(query)) return false;
       const score = metrics?.get(id);
       return (!compatibility.value || score?.status === compatibility.value) &&
         (!space.value || score?.space === space.value) &&
@@ -326,7 +400,12 @@ function libraryPage(collection) {
   }
 
   async function filterGames() {
-    if (!fps.validity.valid) { report(filterStatus, "Enter a whole number from 1 to 500 FPS.", true); return; }
+    updateControls();
+    if (!fps.validity.valid) {
+      draw();
+      report(filterStatus, "Enter a whole number from 1 to 500 FPS.", true);
+      return;
+    }
     const needsMetrics = compatibility.value || space.value || fps.value || sort.value === "fps";
     if (!needsMetrics || metrics) { draw(); return; }
     const generation = revision;
@@ -352,11 +431,19 @@ function libraryPage(collection) {
     } finally { if (generation === revision) pending = null; }
   }
 
-  async function remove(game, item, button) {
+  async function remove(game, item, button, move = false) {
     if (button.hasAttribute("aria-disabled")) return;
-    button.setAttribute("aria-disabled", "true");
+    const actions = item.querySelectorAll("button");
+    for (const action of actions) action.setAttribute("aria-disabled", "true");
     report(status, "");
-    const request = call(collectionApi(collection, game.id), {method: "DELETE"});
+    let copied = false;
+    const request = (async () => {
+      if (move) {
+        await call(collectionApi("library", game.id), {method: "PUT"});
+        copied = true;
+      }
+      await call(collectionApi(collection, game.id), {method: "DELETE"});
+    })();
     removals.add(request);
     try {
       await request;
@@ -365,13 +452,29 @@ function libraryPage(collection) {
       games = games.filter(({id}) => id !== game.id);
       if (pending) { revision++; pending = null; }
       await filterGames();
-      if (focused) (neighbor?.isConnected ? neighbor.querySelector("a") : empty.hidden ? byId("library-clear") : empty.querySelector("a")).focus();
-      report(status, game.name + ` removed from your ${collection}.`);
+      if (focused) (neighbor?.isConnected ? neighbor.querySelector("a") : empty.hidden ? search : empty.querySelector("a")).focus();
+      if (move) {
+        toast(game.name + " moved to your library.");
+        return;
+      }
+      toast(game.name + " removed from your " + collection + ".", {
+        action: "Undo", duration: "dur-undo", run: async () => {
+          try {
+            await call(collectionApi(collection, game.id), {method: "PUT"});
+            await load();
+            (list.querySelector("a") || search).focus();
+          } catch (error) {
+            toast("Could not restore " + game.name + ". " + error.message, {error: true});
+          }
+        }
+      });
     } catch (error) {
-      toast("Could not remove " + game.name + ". " + error.message, {error: true});
+      const message = copied ? "Saved to library. Could not remove from wishlist. " :
+        "Could not " + (move ? "move " : "remove ") + game.name + ". ";
+      toast(message + error.message, {error: true});
     } finally {
       removals.delete(request);
-      button.removeAttribute("aria-disabled");
+      for (const action of actions) action.removeAttribute("aria-disabled");
     }
   }
 
@@ -391,6 +494,7 @@ function libraryPage(collection) {
       const data = await call("/api/" + collection);
       if (generation !== revision) return;
       games = data.games;
+      tileResults.clear();
       list.replaceChildren();
       draw();
       await filterGames();
@@ -415,7 +519,8 @@ function libraryPage(collection) {
   retry.addEventListener("click", load);
   filters.addEventListener("change", filterGames);
   byId("library-clear").addEventListener("click", () => {
-    compatibility.value = space.value = fps.value = "";
+    search.value = compatibility.value = space.value = fps.value = "";
+    search.focus();
     sort.value = "recent";
     draw();
   });
@@ -950,12 +1055,41 @@ async function myPc() {
     item.firstElementChild.prepend(pictogram);
     return item;
   }
+  const preview = byId("upgrade-preview");
+  let savedSetup;
+  function proposedSetup() {
+    const adapters = currentInventory.gpus;
+    const selected = gpu.value ? adapters.find(({id}) => id === gpu.value) :
+      adapters.reduce((best, item) => (item.vram ?? 0) > (best.vram ?? 0) ? item : best, adapters[0]);
+    const simulated = gpuOverride.value.trim();
+    return {
+      CPU: cpuOverride.value.trim() || currentInventory.cpu || "Unknown",
+      GPU: simulated || selected?.name || "Unknown",
+      RAM: ramOverride.value ? Number(ramOverride.value) + " GB" : gib(currentInventory.ram),
+      VRAM: simulated ? (gpuVram.value ? Number(gpuVram.value) + " GB" : "Unknown") : gib(selected?.vram),
+      DirectX: simulated && gpuDirectx.value !== "unknown" ? gpuDirectx.value : "Unknown / detected"
+    };
+  }
+  function showChanges() {
+    if (!savedSetup || currentLaptop) { preview.hidden = true; return; }
+    const body = preview.querySelector("tbody");
+    body.replaceChildren();
+    for (const [component, value] of Object.entries(proposedSetup())) {
+      if (savedSetup[component] === value) continue;
+      const row = body.insertRow();
+      const label = text("th", component);
+      label.scope = "row";
+      row.append(label, text("td", savedSetup[component]), text("td", value));
+    }
+    preview.hidden = !body.rows.length;
+  }
   function simulationState() {
     gpuVram.disabled = gpuDirectx.disabled = currentLaptop || !gpuOverride.value.trim();
   }
   function overrideState() {
     simulationState();
     if (!currentInventory) return;
+    showChanges();
     const adapters = currentInventory.gpus;
     const adapter = gpu.value ? adapters.find(({id}) => id === gpu.value) : adapters.reduce(
       (best, candidate) => (candidate.vram ?? 0) > (best.vram ?? 0) ? candidate : best, adapters[0]);
@@ -1022,6 +1156,7 @@ async function myPc() {
     if (hadProfile) revealUpdate(activeProfile);
     byId("profile-unavailable").hidden = true;
     byId("edit-hardware").hidden = Boolean(laptop);
+    byId("simulate-upgrade").hidden = Boolean(laptop);
     inventoryList.replaceChildren(
       spec("Processor", "cpu", inventory.cpu?.trim(), null, null, Boolean(!laptop && inventory.cpu && !settings.cpu_override)),
       adapters.length ? spec("Graphics adapter", "gpu", adapters[0].label, "Dedicated VRAM · " + gib(adapters[0].vram), adapters[0].merged_count, !laptop && !settings.gpu_override && adapters[0].id === adapter?.id, adapters[0].id) : spec("Graphics adapter", "gpu"),
@@ -1084,6 +1219,7 @@ async function myPc() {
     gpuOverride.value = settings.gpu_override || "";
     gpuVram.value = settings.gpu_vram_gb ?? "";
     gpuDirectx.value = settings.gpu_directx || "unknown";
+    savedSetup = proposedSetup();
     overrideState();
     form.querySelectorAll("input, select, button").forEach((control) => { control.disabled = Boolean(laptop); });
     simulationState();
@@ -1725,7 +1861,7 @@ function renderCompatibility(data, tiers, status, entrance = false) {
     if (otherStatus === "fail") shortfallTier = otherTier;
   } else if (status === "below") {
     headline = "Below minimum requirements";
-    description = "";
+    description = "Estimated FPS assumes the game starts. Hardware below the minimum can cause crashes or prevent launch.";
     shortfallTier = "minimum";
     tone = "fail";
     marker = "×";
@@ -1797,7 +1933,11 @@ function renderCompatibility(data, tiers, status, entrance = false) {
       if (tier.rows.some((row) => row.approximate)) note += " Includes approximate hardware comparisons.";
       card.append(text("p", note));
     }
-    if (tier.target) card.append(text("p", tier.target));
+    if (tier.target) {
+      const notes = text("details");
+      notes.append(text("summary", "Performance notes"), text("p", tier.target));
+      card.append(notes);
+    }
     cards.append(card);
   }
   const [comparison, body] = table(["Component", "Your PC", "Minimum", "Recommended"], "requirements");
@@ -2088,6 +2228,24 @@ async function gamePage(key) {
     if (Number.isInteger(stored) && stored >= 1 && stored <= 500) target = stored;
   } catch { /* The target is still usable in this tab. */ }
   targetInput.value = target;
+  const shortcuts = byId("target-shortcuts");
+  function markTarget() {
+    for (const button of shortcuts.children) {
+      button.setAttribute("aria-pressed", String(Number(button.value) === target));
+    }
+  }
+  for (const option of targetInput.list.options) {
+    const button = text("button", option.value);
+    button.type = "button";
+    button.value = option.value;
+    button.setAttribute("aria-label", option.value + " FPS");
+    button.addEventListener("click", () => {
+      targetInput.value = option.value;
+      targetInput.dispatchEvent(new Event("change"));
+    });
+    shortcuts.append(button);
+  }
+  markTarget();
   targetInput.addEventListener("keydown", (event) => { if (event.key === "Enter") targetInput.blur(); });
   targetInput.addEventListener("change", () => {
     if (!targetInput.validity.valid || !targetInput.value) {
@@ -2096,6 +2254,7 @@ async function gamePage(key) {
       return;
     }
     target = Number(targetInput.value);
+    markTarget();
     report(byId("fps-target-help"), "Choose a target to highlight the highest preset that reaches it.");
     try { localStorage.setItem(targetKey, target); } catch { /* This tab retains the target. */ }
     if (displayedRows) renderFps(displayedRows, rowResolution, {target});
@@ -2230,28 +2389,46 @@ async function settingsPage() {
   const dateTime = new Intl.DateTimeFormat("en-GB", {day: "numeric", month: "short", year: "numeric",
     hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
 
+  const onlineKeys = ["catalog", "benchmarks", "rankings"];
+  function summarizeSources() {
+    const rows = onlineKeys.map((key) => entries.get(key)?.group.dataset);
+    if (rows.some((row) => !row)) return;
+    const fresh = rows.filter((row) => row.fresh === "true").length;
+    const failed = rows.filter((row) => row.sourceState === "failed").length;
+    const summary = byId("source-summary");
+    summary.textContent = rows.some((row) => row.sourceState === "loading") ? "Refreshing sources..." :
+      fresh + " of " + rows.length + " online sources updated in the last 30 days" +
+      (failed ? " (" + failed + (failed === 1 ? " refresh failed)" : " refreshes failed)") : "");
+  }
   function updateSource(key, entry, state) {
     let row = entries.get(key);
     if (!row) {
       const info = text("div", "", "source-info");
-      const stateLabel = text("span", "", "visually-hidden");
+      const stateLabel = text("span", "", "source-state");
       const title = text("div", "", "source-title");
       title.append(text("span", "", "status-dot"), link(names[key], urls[key]), stateLabel);
       const timestamp = text("p", "", "cell-note source-time");
       const progress = text("span", "", "source-progress");
       progress.setAttribute("aria-hidden", "true");
       const outcome = text("div", "", "source-outcome");
-      info.append(title, timestamp, progress, outcome);
+      const technical = text("details", "", "source-version");
+      const versionId = text("code");
+      technical.append(text("summary", "Version"), versionId);
+      info.append(title, timestamp, technical, progress, outcome);
       const group = definition(sources, labels[key], info);
-      row = {group, timestamp, stateLabel, outcome};
+      row = {group, timestamp, stateLabel, outcome, technical, versionId};
       entries.set(key, row);
     }
     const updated = entry.updated || (entry.data?.generated_at ? Date.parse(entry.data.generated_at) / 1000 : null);
     const tone = state === "failed" ? "fail" : isFresh(updated) ? "pass" : key === "cpu_reference" ? "neutral" : "unknown";
     row.group.dataset.sourceState = state || "";
     row.group.dataset.sourceTone = tone;
+    row.group.dataset.fresh = String(isFresh(updated));
+    summarizeSources();
     row.stateLabel.textContent = {fail: "Refresh failed", pass: "Fresh", unknown: updated ? "Stale" : "Update time unavailable", neutral: "Bundled"}[tone];
-    const version = [entry.data?.version, entry.data?.games ? entry.data.games.toLocaleString() + " titles" : null].filter(Boolean);
+    row.technical.hidden = !entry.data?.version;
+    row.versionId.textContent = entry.data?.version || "";
+    const version = [entry.data?.games ? entry.data.games.toLocaleString() + " titles" : null].filter(Boolean);
     version.push(state === "done" ? "Updated just now" : updated ? "Updated " + dateTime.format(updated * 1000) : "Update time unavailable");
     row.timestamp.textContent = version.join(" · ");
     row.outcome.replaceChildren();
@@ -2318,7 +2495,7 @@ async function settingsPage() {
     definition(services, "Groq", groq);
     definition(services, "Network", result.offline ? "Offline mode" : "Online providers enabled");
     if (!result.offline) {
-      button.addEventListener("click", () => refresh(["catalog", "benchmarks", "rankings"]));
+      button.addEventListener("click", () => refresh(onlineKeys));
       button.disabled = false;
     }
     report(status, "");

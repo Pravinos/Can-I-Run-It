@@ -878,7 +878,7 @@ def test_cpu_instruction_requirements(feature):
     ("100 GB available space (SSD recommended)", "pass"),
     ("100 GB available space (recommended SSD)", "pass"),
     ("100 GB available space (SSD optional)", "pass"),
-    ("100 GB SSD", "fail"), ("100 GB available space (SSD required)", "fail"),
+    ("100 GB SSD", "pass"), ("100 GB available space (SSD required)", "pass"),
     ("300 GB available space (SSD recommended)", "fail"),
 ])
 def test_optional_and_required_storage(text, expected):
@@ -1086,3 +1086,20 @@ def test_gpu_missing_variant_requires_consistent_scores_and_prefers_exact():
     scores["offline"] = {"gpu": {actual: [{"score": 130}], target: [{"score": 100, "vram": 8 * GIB}]}}
     [row] = evaluate(tier, profile, scores)["rows"]
     assert row["status"] == "pass" and row["score_source"] == "PCGameBenchmarks"
+
+
+@pytest.mark.parametrize("media,free,status", [("SSD", 150, "pass"), ("SSD", 59, "fail"),
+                                              ("HDD", 150, "pass"), (None, 150, "pass"), (None, 60, "pass"), (None, 59, "fail")])
+def test_storage_media_between_amount_and_unit(media, free, status):
+    tier = parse("Storage: 60 SSD GB available space")
+    row = evaluate(tier, {"drive": {"free": free * GIB, "media": media}}, {})["rows"][0]
+    assert row["space"]["needed"] == 60 * GIB
+    assert row["status"] == status
+    assert row["reason"] is None
+
+
+@pytest.mark.parametrize("requirement,status", [("Dual Core 2.4 GHz", "pass"), ("Quad Core 2.4ghz", "pass"),
+                                                ("12 cores", "fail"), ("5 GHz", "fail")])
+def test_saved_cpu_specs_fallback(requirement, status):
+    profile = {"cpu": "Intel Core i7-13620H", "cpu_cores": None, "cpu_clock_mhz": None}
+    assert evaluate(parse("Processor: " + requirement), profile, {})["status"] == status
