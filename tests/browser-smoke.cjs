@@ -217,7 +217,7 @@ const {chromium} = require('playwright');
 
     await page.evaluate(() => {
       localStorage.removeItem('canirunit.resolution');
-      localStorage.removeItem('canirunit.fpsTarget');
+      localStorage.removeItem('canirunit.settings.fpsTarget');
     });
     await page.route('**/games/1091500/result', async (route) => {
       const response = await route.fetch();

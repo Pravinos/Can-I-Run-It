@@ -49,7 +49,7 @@ If PowerShell blocks the launcher script, start the server directly and open the
 | --- | --- |
 | **Games** | Search by title or paste a Steam store link. **Recent searches** lists games you’ve opened. Browse **Top new releases on Steam** and **Most played on Steam** when chart data is available. |
 | **Game page** | Compare your hardware against each requirement, review available FPS by resolution and preset, and save the game to **My Library** or **Wishlist**. |
-| **Discover** | Search the local catalog by hardware requirements, resolution, graphics preset and minimum FPS. |
+| **Discover** | Find games like your favorites, get suggestions from your library and wishlist, or browse by hardware requirements and FPS. |
 | **My Library** | Filter saved games by compatibility, free disk space, or FPS at your preferred resolution. Import installed Steam titles or compare two saved PC profiles across your library. |
 | **Wishlist** | Check games before you buy, compare saved PCs, and move games into your library. |
 | **My PC** | Review detected hardware, choose an install drive, simulate an upgrade, and manage saved desktop and laptop profiles. |
@@ -59,7 +59,15 @@ The app scans the Windows PC running the server for CPU, GPU, dedicated video me
 
 ## Discover and performance preferences
 
-Choose **Settings** > **Performance preferences** to save a resolution and target FPS in this browser. The defaults are 1080p and 60 FPS. Changing either on a game page updates the same preferences. Game cards use the highest preset that reaches the target or the fastest available preset when none reaches it.
+Choose **Settings** > **Performance preferences** to save a resolution and target FPS in this browser. The defaults are 1080p and 60 FPS. Changing resolution on a game page updates the saved resolution. Each game page starts at 60 FPS and changes to its target apply only to that page. Game cards use the highest preset that reaches the target or the fastest available preset when none reaches it.
+
+**For You** opens by default if you have saved games. The app combines My Library and Wishlist, counting a game in both once. **Similar Games** lets you select a saved title or search the catalog for a game to match. **Browse All** opens by default for new users and includes games you already saved.
+
+Personalized cards explain the connection to a game you picked or saved. Choose **More like this** to explore a suggestion, **Add to wishlist** to save it, or **Not interested** to hide it from both recommendation modes. **Restore hidden games** clears all dismissals on this PC. Choose **Find more games** to continue through the ranked list.
+
+Matching runs locally using a bundled snapshot of Steam metadata. It prioritizes distinctive shared gameplay tags and genres, then considers the developer and review counts. Saved and hidden games are excluded. The app checks available requirements, including cached Steam requirements when available, and favors recommended hardware matches and games reaching your target within each page. All Discover modes start with the saved FPS limit, which defaults to 60. Clear **Minimum FPS** under **More filters** to remove the cutoff. **Genre** narrows personalized results.
+
+The bundled index covers 14,401 catalog games. Saved games without metadata cannot contribute to similarity. Catalog updates may introduce new titles outside the index. To rebuild it, pass the downloaded FronkonGames CSV path to `scripts/build_recommendations.py`. The app needs no account or external AI service for recommendations.
 
 **Discover** checks the selected PC against local catalog requirements. Choose minimum or recommended requirements, a resolution and a graphics preset. Select **Find games** to apply the filters. These filters only affect Discover. Each request checks up to 120 titles and returns up to 12 matches. Continue to check more titles even if the first batch is empty.
 
@@ -152,7 +160,7 @@ The app uses matching GPU measurements first, then available online forecasts or
 
 Select **Compare presets** in the game summary to jump to **Expected FPS**. Choose **30**, **60**, **120**, or **144** for a quick target, or enter your own.
 
-The on-screen guide marks 60 FPS or higher as **smooth**, 30–59 FPS as **playable**, and under 30 FPS as **choppy**. **Target FPS** defaults to 60 and accepts any whole number from 1 to 500. The graph marker and preset recommendation follow that target at the selected resolution, using the lower end of FPS ranges. The browser remembers the resolution and target across games. Actual FPS can vary with game settings and system conditions.
+The on-screen guide marks 60 FPS or higher as **smooth**, 30–59 FPS as **playable**, and under 30 FPS as **choppy**. **Target FPS** defaults to 60 and accepts any whole number from 1 to 500. The graph marker and preset recommendation follow that target at the selected resolution, using the lower end of FPS ranges. The browser remembers the resolution across games. Actual FPS can vary with game settings and system conditions.
 
 ## Offline mode and local data
 
@@ -187,6 +195,7 @@ Restart the app in online mode. The launcher and direct Uvicorn starts both read
 
 | Source | Usage |
 | --- | --- |
+| [FronkonGames Steam Games Dataset](https://huggingface.co/datasets/FronkonGames/steam-games-dataset/tree/3465405ac8e9d9761f886a9163c16d84973791f9) | Steam and Steam Spy tags, genres, developers and review counts for local recommendations. [MIT license](data/steam-metadata-license.txt) |
 | [PCGameBenchmarks](https://huggingface.co/datasets/pcgamebenchmarks/pc-game-system-requirements-fps) | Bundled game catalog, GPU scores, and 1080p High reference estimates from the 2026-11-01 snapshot (revision `d3f7aef`). Other presets and resolutions for matching reference GPUs use the [published scaling methodology](https://pcgamebenchmarks.com/methodology). A cap marker or range shows the effect of a capped reference value. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0) |
 | [Steam Store](https://store.steampowered.com/) | Publisher-supplied requirements fetched on demand and cached for seven days. Steam charts supply new releases and most-played games. |
 | [Open GPU Benchmarks](https://opengpubenchmarks.com/license/) | Bundled FPS measurements from release `1.20.0.0` (commit `e054676c28ab`, generated 2026-11-22). [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |

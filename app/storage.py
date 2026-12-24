@@ -118,6 +118,21 @@ class Storage:
             row = db.execute("SELECT value FROM games WHERE id=?", (key,)).fetchone()
         return json.loads(row[0]) if row else None
 
+    def recommendation_catalog(self, query):
+        escaped = query.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        with self.connect() as db:
+            return db.execute("""
+                SELECT id, name, year FROM games WHERE name LIKE ? ESCAPE '!' AND (year IS NULL OR year <= ?)
+            """, (f"%{escaped}%", date.today().year)).fetchall()
+
+    def dismissed_games(self):
+        with self.connect() as db:
+            return {key for key, in db.execute("SELECT key FROM records WHERE namespace='dismissed'")}
+
+    def restore_suggestions(self):
+        with self.connect() as db:
+            db.execute("DELETE FROM records WHERE namespace='dismissed'")
+
     def discovery_candidates(self, query, offset, limit):
         escaped = query.replace("!", "!!").replace("%", "!%").replace("_", "!_")
         with self.connect() as db:

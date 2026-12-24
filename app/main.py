@@ -25,6 +25,7 @@ from .laptops import LaptopProfileRequest, catalog as laptop_catalog, laptop_sna
 from .laptop_catalog import LaptopCatalogError, OnlineLaptopCatalog
 from .offline_data import cpu_rendering_scores
 from .providers import PRESETS, ProviderError, Providers, benchmark_payload, csv_fps, steam_id
+from .recommendations import metadata, similar_games
 from .steam_library import installed_apps
 from .storage import Storage
 
@@ -210,6 +211,11 @@ class VerdictBatch(BaseModel):
 class SteamImport(BaseModel):
     model_config = ConfigDict(extra="forbid")
     appIds: list[str] = Field(min_length=1, max_length=1000)
+
+
+def discovery_match(check, partial):
+    rows = check["rows"]
+    return check["status"] == "pass" or (partial and bool(rows) and all(row["status"] == "pass" for row in rows))
 
 
 def verdict_status(tiers):
@@ -517,8 +523,35 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
             games.append(game)
         return {"added": storage.add_library_games(games)}
 
+    @app.get("/api/recommendations/sources")
+    def source_games(q: str = Query(..., min_length=1, max_length=120)):
+        return [game for game in storage.search(q) if game["id"] in metadata()]
+
+    @app.get("/api/recommendations")
+    def recommendation_options():
+        games = {g["id"]: g["name"] for wishlist in (False, True) for g in storage.library_games(wishlist=wishlist)}
+        index = metadata()
+        return {"saved": len(games), "dismissed": len(storage.dismissed_games()),
+                "seeds": [{"id": key, "name": name} for key, name in games.items() if key in index],
+                "genres": sorted({"Action", "Adventure", "Casual", "Indie", "Massively Multiplayer",
+                                  "RPG", "Racing", "Simulation", "Sports", "Strategy"})}
+
+    @app.put("/api/recommendations/dismissed/{key}")
+    def dismiss_game(key: str):
+        validate_game_key(key)
+        storage.put("dismissed", key, True)
+        return {"dismissed": True}
+
+    @app.delete("/api/recommendations/dismissed")
+    def restore_suggestions():
+        storage.restore_suggestions()
+        return {"dismissed": False}
+
     @app.get("/api/discover")
     async def discover(request: Request, q: str = Query("", max_length=120),
+                       mode: Literal["browse", "personal", "similar"] = "browse",
+                       goal: int = Query(60, ge=1, le=500),
+                       seed: str = Query("", max_length=32), genre: str = Query("", max_length=80),
                        tier: Literal["minimum", "recommended"] = "minimum",
                        resolution: Literal["1080p", "1440p", "4K"] = "1080p",
                        preset: Literal["Low", "Medium", "High", "Ultra"] = "High",
@@ -528,22 +561,57 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
 
         def find_matches():
             rankings = provider.rankings()
-            candidates = storage.discovery_candidates(q.strip(), offset, 121)
+            personalized = mode != "browse"
+            if personalized:
+                saved = {g["id"]: g["name"] for wishlist in (False, True) for g in storage.library_games(wishlist=wishlist)}
+                seeds = saved
+                if mode == "similar":
+                    validate_game_key(seed)
+                    source = storage.game(seed)
+                    if seed not in metadata() or not source:
+                        raise HTTPException(422, "No similarity data for this game. Choose another title.")
+                    seeds = {seed: source["name"]}
+                excluded = set(saved) | set(seeds) | storage.dismissed_games()
+                ranked = similar_games(storage.recommendation_catalog(q.strip()), seeds, excluded, genre)
+                candidates = ranked[offset:offset + 121]
+            else:
+                candidates = storage.discovery_candidates(q.strip(), offset, 121)
             results = []
             examined = 0
-            for key, name, year, row in candidates[:120]:
+            for candidate in candidates[:120]:
                 examined += 1
+                if personalized:
+                    score, key, name, year, reason = candidate
+                    row = storage.game(key)
+                    if not row:
+                        continue
+                else:
+                    key, name, year, row = candidate
                 game = provider.catalog_game(key, row)
-                check = compatibility(game, profile, rankings)[tier]
-                if check["status"] != "pass" and not (game["partial"] and check["rows"] and
-                                                       all(item["status"] == "pass" for item in check["rows"])):
+                if personalized:
+                    cached, _ = storage.get("steam", key)
+                    if cached and any(t["text"] for t in cached["tiers"].values()):
+                        game = {**game, "tiers": cached["tiers"], "partial": False}
+                checks = compatibility(game, profile, rankings)
+                if not discovery_match(checks[tier], game["partial"]):
+                    continue
+                if personalized and checks["minimum"]["status"] == "fail":
                     continue
                 fps = csv_fps(row, profile.get("gpu") or {}, resolution, preset)
-                if target and (not fps or (fps["range"][0] if fps.get("range") else fps["fps"]) < target):
+                performance = (fps["range"][0] if fps.get("range") else fps["fps"]) if fps else 0
+                if performance < target:
                     continue
                 results.append({"id": key, "name": name, "year": year, "partial": game["partial"], "fps": fps})
+                if personalized:
+                    recommended = discovery_match(checks["recommended"], game["partial"])
+                    bonus = (2 if recommended else 0) + min(1, performance / (target or goal))
+                    results[-1].update(reason=reason, rank=score + bonus)
                 if len(results) == 12:
                     break
+            if personalized:
+                results.sort(key=lambda item: -item["rank"])
+                for result in results:
+                    del result["rank"]
             return {"games": results, "scanned": examined, "next": offset + examined if len(candidates) > examined else None}
 
         return await asyncio.to_thread(find_matches)

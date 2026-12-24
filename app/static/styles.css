@@ -1241,8 +1241,7 @@ details[open] > summary::before { transform: rotate(45deg); }
 
 .form-grid.performance-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; }
 .performance-fields button { min-height: 48px; }
-#discover-more { margin-top: 20px; }
-#discover-status { color: var(--muted); margin-bottom: 16px; }
+
 #preference-status:empty { display: none; }
 @media (max-width: 720px) {
   .form-grid.performance-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1251,4 +1250,84 @@ details[open] > summary::before { transform: rotate(45deg); }
 @media (max-width: 380px) {
   .form-grid.performance-fields { grid-template-columns: minmax(0, 1fr); }
   .top-inner nav a { white-space: normal; min-width: 0; }
+}
+
+
+.dashboard:has(.discover-heading) { gap: 24px; }
+.discover-heading { align-items: center; flex-wrap: wrap; }
+.discover-modes {
+  position: relative; isolation: isolate; display: grid; grid-template-columns: repeat(3, 1fr);
+  padding: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+}
+.discover-modes > span {
+  position: absolute; z-index: -1; inset: 4px auto 4px 4px; width: calc((100% - 8px) / 3);
+  border-radius: 10px; background: var(--selected); border: 1px solid var(--strong-border);
+  transition: transform var(--dur-segment) var(--ease-out);
+}
+.discover-modes:has([value="similar"][aria-pressed=true]) > span { transform: translateX(100%); }
+.discover-modes:has([value="browse"][aria-pressed=true]) > span { transform: translateX(200%); }
+.discover-modes button { border: 0; background: transparent; color: var(--muted); min-height: 44px; padding: 8px 14px; font-size: 14px; }
+.discover-modes button:hover { color: var(--text); }
+.discover-modes button[aria-pressed=true] { color: var(--accent-hover); }
+#discover-form { padding: 20px 24px; }
+#discover-context, #seed-status { margin: 0; color: var(--muted); }
+#seed-status:not(:empty) { margin-top: 10px; }
+#discover-form .form-grid { margin-top: 16px; gap: 14px; align-items: end; }
+#similar-picker .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#discover-form .discover-tools { grid-template-columns: minmax(0, 1.45fr) repeat(2, minmax(0, 1fr)) auto auto; }
+#discover-form .discover-tools:has(#genre-field[hidden]) { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto auto; }
+.discover-tools button { min-height: 48px; }
+#discover-toggle .icon { width: 15px; transition: rotate var(--dur-disclosure) var(--ease-out); }
+#discover-toggle[aria-expanded=true] .icon { rotate: 180deg; }
+#discover-form .feature-toolbar { font-size: 14px; color: var(--muted); }
+#discover-form .feature-toolbar p { margin: 0; }
+#discover-reset, #discover-restore { min-height: 36px; font-size: 13px; padding: 6px 10px; }
+.discover-results { gap: 16px; overflow-x: clip; overflow-clip-margin: 6px; }
+#discover-status { margin: 0; font-weight: 600; }
+#discover-criteria, .discover-note { color: var(--muted); font-size: 14px; margin: 0; }
+.discover-pagination { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; }
+.discover-pagination:not(:has(button:not([hidden]))) { display: none; }
+.discover-note { text-align: center; }
+#discover-games .suggestion { display: flex; flex-direction: column; overflow: clip; transition: border-color var(--dur-state); }
+#discover-games .suggestion:is(:hover, :focus-within) { border-color: var(--strong-border); }
+#discover-games .suggestion .tile-card { height: auto; border: 0; border-radius: 0; box-shadow: none; }
+#discover-games .tile-card:focus-visible { outline-offset: -4px; }
+#discover-games .tile-poster:not(:has(img)) {
+  display: flex; padding: 16px 18px 0; aspect-ratio: auto; background: transparent;
+}
+#discover-games .tile-poster:not(:has(img)) .tile-verdict-slot { position: static; }
+#discover-games .library-poster-fallback { display: none; }
+body[data-offline] #discover-skeleton .release-art { aspect-ratio: auto; height: 44px; }
+#discover-games .suggestion .game-card-body { padding: 14px 18px; }
+#discover-form .primary[aria-busy=true] { cursor: progress; }
+.suggestion p { margin: 0 18px 16px; font-size: 14px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.suggestion p strong { color: var(--text); }
+.suggestion-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 12px; margin-top: auto; border-top: 1px solid var(--border); }
+.suggestion-actions button.secondary { font-size: 13px; padding: 6px; min-height: 40px; }
+.suggestion-actions button:first-child { color: var(--accent-hover); grid-column: 1/-1; background: var(--selected); }
+.suggestion-actions button:not(:first-child) { background: transparent; border-color: transparent; color: var(--muted); }
+.suggestion-actions button.secondary:hover { color: var(--text); background: var(--raised); }
+@media (max-width: 1000px) {
+  #discover-form .discover-tools, #discover-form .discover-tools:has(#genre-field[hidden]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .discover-tools:has(#genre-field:not([hidden])) > label:first-child { grid-column: 1/-1; }
+  .discover-results .game-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .dashboard:has(.discover-heading) { gap: 16px; }
+  .discover-modes { width: 100%; }
+  .discover-modes button { padding-inline: 2px; font-size: 13px; }
+  #discover-form { padding: 16px; }
+  #discover-form .form-grid { gap: 10px; }
+  #discover-form .form-grid :is(button,input,select) { padding-inline: 8px; font-size: 14px; }
+  #discover-form .form-grid select { padding-right: 26px; }
+  .discover-results .game-card-grid, #similar-picker .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .discover-results .feature-header { gap: 4px; }
+  .suggestion-actions button.secondary { min-height: 44px; }
+}
+@media (max-width: 380px) {
+  #discover-form .discover-tools > label { grid-column: 1/-1; }
+  #discover-toggle .icon { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .discover-modes > span, #discover-toggle .icon { transition: none; }
 }

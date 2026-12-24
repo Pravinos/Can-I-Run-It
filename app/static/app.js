@@ -1,11 +1,14 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
+const DEFAULT_FPS = 60;
+// Older builds also wrote temporary game-page choices to canirunit.fpsTarget.
+const targetPreferenceKey = "canirunit.settings.fpsTarget";
 function readPreferences() {
-  const defaults = {resolution: "1080p", target: 60};
+  const defaults = {resolution: "1080p", target: DEFAULT_FPS};
   try {
     const resolution = localStorage.getItem("canirunit.resolution");
-    const target = Number(localStorage.getItem("canirunit.fpsTarget"));
+    const target = Number(localStorage.getItem(targetPreferenceKey));
     if (["1080p", "1440p", "4K"].includes(resolution)) defaults.resolution = resolution;
     if (Number.isInteger(target) && target >= 1 && target <= 500) defaults.target = target;
   } catch { /* Storage may be disabled. */ }
@@ -17,7 +20,7 @@ function savePreferences(resolution, target) {
   Object.assign(preferences, {resolution, target});
   try {
     localStorage.setItem("canirunit.resolution", resolution);
-    localStorage.setItem("canirunit.fpsTarget", target);
+    localStorage.setItem(targetPreferenceKey, target);
     return true;
   } catch { return false; }
 }
@@ -223,7 +226,7 @@ function renderGameCards(list, games, description, artwork, remove, knownVerdict
       poster.append(slot);
       card.append(poster);
       spotlight(card, true);
-      if (sessionOnce("tile-enter:" + game.id + ":" + artwork)) {
+      if (list.id === "discover-games" || sessionOnce("tile-enter:" + game.id + ":" + artwork)) {
         revealOnScroll(item, index, artwork === "recent-art" ? "translateX(-8px)" : "translateY(12px)", "stagger-short");
       }
       if (knownVerdicts?.has(game.id)) renderTileVerdict(slot, game.id, knownVerdicts.get(game.id), index);
@@ -2281,7 +2284,7 @@ async function gamePage(key) {
   const fpsResults = byId("fps-results");
   const fpsStatus = byId("fps-status");
   const targetInput = byId("fps-target");
-  let target = preferences.target;
+  let target = DEFAULT_FPS;
   const initialResolution = preferences.resolution;
   resolution.querySelector('[value="' + initialResolution + '"]').checked = true;
   targetInput.value = target;
@@ -2313,7 +2316,6 @@ async function gamePage(key) {
     target = Number(targetInput.value);
     markTarget();
     report(byId("fps-target-help"), "Choose a target to highlight the highest preset that reaches it.");
-    if (!savePreferences(preferences.resolution, target)) toast("Preferences apply to this page only.");
     if (displayedRows) renderFps(displayedRows, rowResolution, {target});
   });
   setupExplanationHelp();
@@ -2355,7 +2357,7 @@ async function gamePage(key) {
     }
   }
   try {
-    const query = initialResolution === "1080p" && target === 60 ? "" : "?" + new URLSearchParams(preferences);
+    const query = initialResolution === "1080p" ? "" : "?" + new URLSearchParams({resolution: initialResolution, target});
     const data = await call(gameApi(key, "result") + query);
     baseResult = data;
     rememberGame(data.game);
@@ -2394,7 +2396,7 @@ async function gamePage(key) {
     displayedResolution = hasFps(data.fpsRows) ? initialResolution : null;
     report(fpsStatus, initialResolution + " · By graphics preset");
     resolution.addEventListener("change", (event) => {
-      if (!savePreferences(event.target.value, target)) toast("Preferences apply to this page only.");
+      if (!savePreferences(event.target.value, preferences.target)) toast("Preferences apply to this page only.");
       reloadFps();
     });
     const explain = byId("explain");
@@ -2433,7 +2435,7 @@ async function gamePage(key) {
   }
 }
 
-function discoverPage() {
+async function discoverPage() {
   const form = byId("discover-form");
   const list = byId("discover-games");
   const more = byId("discover-more");
@@ -2441,37 +2443,229 @@ function discoverPage() {
   const status = byId("discover-status");
   form.elements.resolution.value = preferences.resolution;
   form.elements.target.value = preferences.target;
+  const modes = document.querySelectorAll(".discover-modes button");
+  const preview = byId("discover-preview");
+  const criteria = byId("discover-criteria");
+  const toggle = byId("discover-toggle");
+  const performanceFields = byId("discover-performance");
+  const submit = form.querySelector(".primary");
+  function expandFilters(open) {
+    toggle.setAttribute("aria-expanded", String(open));
+    setExpanded(performanceFields, open);
+    toggle.firstChild.textContent = open ? "Fewer filters " : "More filters ";
+  }
+  toggle.addEventListener("click", () => expandFilters(performanceFields.hidden));
+  form.elements.target.addEventListener("invalid", () => expandFilters(true));
+  byId("discover-reset").addEventListener("click", () => {
+    form.elements.q.value = genre.value = "";
+    form.elements.tier.value = "minimum";
+    form.elements.resolution.value = preferences.resolution;
+    form.elements.preset.value = "High";
+    form.elements.target.value = preferences.target;
+    form.requestSubmit();
+  });
+  revealOnScroll(form, 0, "translateY(8px)");
+  const picker = byId("similar-picker");
+  const seed = byId("discover-seed");
+  const query = byId("seed-query");
+  const genre = byId("discover-genre");
+  const restore = byId("discover-restore");
+  const context = byId("discover-context");
+  const saved = new Map();
+  let mode, dismissed = false, lookup, lookupTimer, total = 0;
   let request, filters, offset, games;
+
+  function showSources(sources) {
+    seed.replaceChildren(...sources.map(({name, id}) => option(name, id)));
+    if (!sources.length) seed.append(option("Choose a game", ""));
+  }
+
+  function personalContext() {
+    const count = saved.size === total ? total : saved.size + " of " + total;
+    return `Based on ${count} saved ${total === 1 ? "game" : "games"} in My Library and Wishlist. Adjust the FPS limit under More filters.`;
+  }
+
+  function switchMode(next, source) {
+    mode = next;
+    for (const button of modes) button.setAttribute("aria-pressed", String(button.value === mode));
+    setExpanded(picker, mode === "similar");
+    byId("genre-field").hidden = mode === "browse";
+    restore.hidden = !dismissed || mode === "browse";
+    form.elements.q.value = "";
+    form.elements.target.value = preferences.target;
+    if (source) {
+      query.value = "";
+      clearTimeout(lookupTimer);
+      lookup?.abort();
+      showSources([source, ...[...saved.values()].filter(item => item.id !== source.id)]);
+      seed.value = source.id;
+      report(byId("seed-status"), "");
+      genre.value = "";
+    }
+    context.textContent = mode === "browse" ? "Browse the full catalog, including your saved games." :
+      mode === "similar" ? "Pick a saved game or search for a title. Results exclude your library and wishlist." :
+      saved.size ? personalContext() :
+      total ? "Your saved titles have no matching data yet. Try Similar Games or Browse All." :
+      "Save games to My Library or Wishlist to personalize this page.";
+    revealUpdate(context);
+    search(true);
+  }
+
+  query.addEventListener("input", () => {
+    clearTimeout(lookupTimer);
+    lookup?.abort();
+    const q = query.value.trim();
+    const hint = byId("seed-status");
+    showSources(q ? [] : [...saved.values()]);
+    report(hint, q ? "Searching..." : "");
+    if (!q) return;
+    lookup = new AbortController();
+    const {signal} = lookup;
+    lookupTimer = setTimeout(async () => {
+      try {
+        const choices = await call("/api/recommendations/sources?q=" + encodeURIComponent(q), {signal});
+        if (signal.aborted) return;
+        showSources(choices);
+        report(hint, choices.length ? "Select a title and choose Find games." : "No matching titles with similarity data.");
+      } catch (error) {
+        if (!signal.aborted) report(hint, error.message, true);
+      }
+    }, 250);
+  });
+  seed.addEventListener("change", () => form.requestSubmit());
+
+  function decorate(game, item) {
+    if (!game.reason || item.classList.contains("suggestion")) return;
+    item.classList.add("suggestion", "panel");
+    const reason = text("p", "Like ");
+    reason.append(text("strong", game.reason.source), " for " + game.reason.shared.join(", ") + ".");
+    const actions = text("div", "", "suggestion-actions");
+    function action(label, run) {
+      const button = text("button", label, "secondary");
+      button.type = "button";
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try { await run(); }
+        catch (error) { toast(error.message, {error: true}); }
+        finally { button.disabled = false; }
+      });
+      button.setAttribute("aria-label", label + " - " + game.name);
+      actions.append(button);
+    }
+    async function leaveCard() {
+      const exit = motion(item, [{opacity: 1, scale: 1}, {opacity: 0, scale: .96}], "dur-state");
+      if (exit) await exit.finished.catch(() => {});
+      if (!item.isConnected) return;
+      const next = item.nextElementSibling || item.previousElementSibling;
+      const positions = new Map();
+      if (!reducedMotion.matches) {
+        for (const node of list.children) positions.set(node, node.getBoundingClientRect());
+      }
+      item.remove();
+      games = games.filter(entry => entry.id !== game.id);
+      if (offset !== null) offset = Math.max(0, offset - 1);
+      if (!games.length) {
+        search(true);
+        submit.focus({preventScroll: true});
+        return;
+      }
+      report(status, matchCount());
+      for (const [node, before] of positions) {
+        if (node === item) continue;
+        const after = node.getBoundingClientRect();
+        const dx = before.left - after.left;
+        const dy = before.top - after.top;
+        if (dx || dy) motion(node, [{translate: dx + "px " + dy + "px"}, {translate: "0 0"}], "dur-nav");
+      }
+      next?.querySelector("a")?.focus({preventScroll: true});
+    }
+    action("Add to wishlist", async () => {
+      await call(collectionApi("wishlist", game.id), {method: "PUT"});
+      saved.set(game.id, game);
+      total++;
+      if (!query.value) seed.append(option(game.name, game.id));
+      if (mode === "personal") context.textContent = personalContext();
+      await leaveCard();
+      toast("Added " + game.name + " to your wishlist.");
+    });
+    action("More like this", () => {
+      switchMode("similar", game);
+      seed.focus({preventScroll: true});
+      form.scrollIntoView({block: "center", behavior: reducedMotion.matches ? "instant" : "smooth"});
+    });
+    action("Not interested", async () => {
+      await call("/api/recommendations/dismissed/" + encodeURIComponent(game.id), {method: "PUT"});
+      dismissed = true;
+      await leaveCard();
+      restore.hidden = mode === "browse";
+    });
+    item.append(reason, actions);
+  }
+
+  restore.addEventListener("click", async () => {
+    try {
+      await call("/api/recommendations/dismissed", {method: "DELETE"});
+      dismissed = false;
+      restore.hidden = true;
+      search(true);
+    } catch (error) { toast(error.message, {error: true}); }
+  });
+
+  function matchCount() {
+    return games.length + (games.length === 1 ? " match" : " matches");
+  }
+
   async function search(reset) {
     request?.abort();
     request = new AbortController();
     const {signal} = request;
     if (reset) {
       filters = new URLSearchParams(new FormData(form));
+      filters.set("mode", mode);
+      if (mode !== "browse") {
+        filters.set("genre", genre.value);
+        filters.set("goal", preferences.target);
+      }
+      if (mode === "similar") filters.set("seed", seed.value);
       if (!filters.get("target")) filters.delete("target");
       offset = 0;
       games = [];
       list.replaceChildren();
       list.hidden = true;
+      more.hidden = any.hidden = true;
+      criteria.textContent = "";
+      preview.hidden = true;
+      list.removeAttribute("aria-busy");
+      submit.removeAttribute("aria-busy");
+      if ((mode === "personal" && !saved.size) || (mode === "similar" && !seed.value)) {
+        report(status, mode === "personal" ? "" : "Choose a game to see similar titles.");
+        return;
+      }
     }
     more.disabled = true;
     any.hidden = true;
-    report(status, "Checking catalog games against your PC...");
+    preview.hidden = !reset;
+    list.setAttribute("aria-busy", "true");
+    submit.setAttribute("aria-busy", "true");
+    report(status, reset ? "Checking games for your PC..." : "Finding more games...");
     try {
       const result = await call("/api/discover?" + filters + "&offset=" + offset, {signal});
       if (signal.aborted) return;
-      games.push(...result.games);
+      const shown = new Set(games.map(game => game.id));
+      games.push(...result.games.filter(game => !shown.has(game.id)));
       offset = result.next;
       const verdicts = new Map(games.map((game) => [game.id, game.partial ?
         {status: "unknown", unknownReason: "partial"} : {status: "match"}]));
       renderGameCards(list, games, ({year, fps}) => [year, fps ?
         "Est. " + formatFps(fps.range || fps.fps) + " FPS" + (fps.cap ? " (capped)" : "") :
         "No FPS estimate"].filter(Boolean).join(" / "), "library-art", null, verdicts);
-      const criteria = [filters.get("tier") + " requirements", filters.get("resolution"), filters.get("preset"),
-        filters.has("target") ? filters.get("target") + "+ FPS" : "any FPS"].join(", ");
-      report(status, (games.length ? games.length + (games.length === 1 ? " match shown" : " matches shown") :
-        offset === null ? "No matches. Try a lower preset or clear Minimum FPS" :
-        "No matches yet. Continue checking the catalog") + " (" + criteria + ").");
+      if (mode !== "browse") games.forEach((game, i) => decorate(game, list.children[i]));
+      criteria.textContent = [filters.get("genre"), filters.get("tier") === "minimum" ? "Minimum" : "Recommended",
+        filters.get("resolution"), filters.get("preset"), filters.has("target") ? filters.get("target") + "+ FPS" : "Any FPS"]
+        .filter(Boolean).join(" \u00b7 ");
+      report(status, games.length ? matchCount() :
+        offset === null ? "No matches. Try changing your filters." : "No matches yet. Check more games below.");
+      revealUpdate(status);
       any.hidden = games.length > 0 || !filters.has("target");
       more.hidden = offset === null;
       more.textContent = games.length ? "Find more games" : "Check more games";
@@ -2481,7 +2675,12 @@ function discoverPage() {
       more.textContent = "Try again";
       more.hidden = false;
     } finally {
-      if (!signal.aborted) more.disabled = false;
+      if (!signal.aborted) {
+        preview.hidden = true;
+        list.removeAttribute("aria-busy");
+        submit.removeAttribute("aria-busy");
+        more.disabled = false;
+      }
     }
   }
   form.addEventListener("submit", (event) => {
@@ -2493,7 +2692,22 @@ function discoverPage() {
     form.requestSubmit();
   });
   more.addEventListener("click", () => search(false));
-  search(true);
+  for (const button of modes) button.addEventListener("click", () => switchMode(button.value));
+  try {
+    const options = await call("/api/recommendations");
+    for (const game of options.seeds) saved.set(game.id, game);
+    for (const value of options.genres) genre.append(option(value, value));
+    total = options.saved;
+    dismissed = options.dismissed > 0;
+    showSources([...saved.values()]);
+    switchMode(mode || (total ? "personal" : "browse"));
+  } catch (error) {
+    switchMode("browse");
+    report(context, "Could not load saved games. " + error.message, true);
+  }
+  window.addEventListener("pageshow", ({persisted}) => {
+    if (persisted) location.reload();
+  });
 }
 
 async function settingsPage() {

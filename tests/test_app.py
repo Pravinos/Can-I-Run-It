@@ -93,6 +93,48 @@ def test_performance_preferences_use_resolution_and_target(tmp_path, monkeypatch
         assert web.post("/api/verdicts", json={"target": 501, "appIds": [CYBERPUNK]}).status_code == 422
 
 
+def test_local_recommendations_and_feedback(tmp_path):
+    with client(tmp_path, offline=True) as web:
+        use_gpu(web)
+        path = "/api/discover?mode=personal"
+        assert not web.get(path).json()["games"]
+        assert web.put("/api/library/" + CYBERPUNK).is_success
+        assert web.put("/api/wishlist/1145360").is_success
+        assert web.put("/api/wishlist/" + CYBERPUNK).is_success
+        options = web.get("/api/recommendations").json()
+        assert options["saved"] == 2
+        assert {game["id"] for game in options["seeds"]} == {CYBERPUNK, "1145360"}
+        first = web.get(path).json()
+        assert first["games"] and first["next"]
+        ids = {game["id"] for game in first["games"]}
+        assert ids.isdisjoint({CYBERPUNK, "1145360"})
+        assert all(g["reason"]["shared"] for g in first["games"])
+        second = web.get(path + "&offset=" + str(first["next"])).json()
+        assert ids.isdisjoint(g["id"] for g in second["games"])
+        key = first["games"][0]["id"]
+        assert web.put("/api/recommendations/dismissed/" + key).is_success
+        assert key not in [g["id"] for g in web.get(path).json()["games"]]
+        assert web.delete("/api/recommendations/dismissed").is_success
+        assert key in [g["id"] for g in web.get(path).json()["games"]]
+        assert web.get("/api/recommendations/sources?q=Portal%202").json()[0]["id"] == "620"
+        similar = web.get("/api/discover?mode=similar&seed=620&target=30").json()["games"]
+        assert similar and all(g["reason"]["source"] == "Portal 2" and g["fps"] for g in similar)
+        assert web.get("/api/discover?mode=similar&seed=999999999").status_code == 422
+
+
+def test_recommendations_exclude_insufficient_ram(tmp_path):
+    with client(tmp_path, offline=True) as web:
+        use_gpu(web)
+        store = Storage(tmp_path / "app.sqlite3")
+        header = "name,release_year,steam_appid,min_cpu,min_gpu,min_ram_gb,rec_cpu,rec_gpu,rec_ram_gb,page_url"
+        row = "Portal 2,2011,620,AMD Ryzen 5 1600,NVIDIA GeForce RTX 4060,8,,,,"
+        other = "Portal,2007,400,AMD Ryzen 5 1600,NVIDIA GeForce RTX 4060,8,,,,"
+        for ram in (8, 128):
+            store.import_catalog(("\n".join([header, row, other.replace(",8,", f",{ram},")])).encode(), "test")
+            games = web.get("/api/discover?mode=similar&seed=620").json()["games"]
+            assert [g["id"] for g in games] == (["400"] if ram == 8 else [])
+
+
 def test_discovery_uses_selected_hardware_and_fps_filters(tmp_path):
     with client(tmp_path, offline=True) as web:
         use_gpu(web)

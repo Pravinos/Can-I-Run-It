@@ -121,23 +121,58 @@
         <ol class="game-card-grid" id="popular-games" hidden></ol>
       </section>
     {% elif page == '/discover' %}
-      <div class="page-heading"><div><h1>Discover games</h1><p>Find games that match the hardware selected in <a href="/my-pc">My PC</a>.</p></div></div>
+      <div class="page-heading discover-heading">
+        <div><h1>Discover games</h1><p>Matches for the hardware selected in <a href="/my-pc">My PC</a>.</p></div>
+        <div class="discover-modes" role="group" aria-label="Discovery mode">
+          <span aria-hidden="true"></span>
+          <button type="button" value="personal" aria-pressed="false">For You</button>
+          <button type="button" value="similar" aria-pressed="false">Similar Games</button>
+          <button type="button" value="browse" aria-pressed="true">Browse All</button>
+        </div>
+      </div>
       <form class="panel section-card feature-panel" id="discover-form">
-        <div class="form-grid performance-fields">
-          <label><span>Game title</span><input name="q" type="search" maxlength="120" placeholder="All games"></label>
+        <div class="feature-header">
+          <p id="discover-context" class="feature-status"></p>
+          <button type="button" class="secondary" id="discover-restore" hidden>Restore hidden games</button>
+        </div>
+        <div id="similar-picker" class="motion-disclosure" hidden><div>
+          <div class="form-grid performance-fields">
+            <label><span>Search for a game to match</span><input id="seed-query" type="search" maxlength="120" placeholder="Search the catalog"></label>
+            {% call select_field('Find games like') %}<select id="discover-seed"></select>{% endcall %}
+          </div>
+          <p id="seed-status" role="status"></p>
+        </div></div>
+        <div class="form-grid discover-tools">
+          <label><span>Game title</span><input name="q" type="search" maxlength="120" placeholder="Search games"></label>
+          <label id="genre-field" hidden><span>Genre</span><span class="select-field"><select id="discover-genre"><option value="">All genres</option></select>{{ icon('chevron') }}</span></label>
           {% call select_field('Requirements') %}<select name="tier"><option value="minimum">Minimum</option><option value="recommended">Recommended</option></select>{% endcall %}
-          {% call select_field('Resolution') %}<select name="resolution"><option>1080p</option><option>1440p</option><option>4K</option></select>{% endcall %}
-          {% call select_field('Graphics preset') %}<select name="preset"><option>Low</option><option>Medium</option><option selected>High</option><option>Ultra</option></select>{% endcall %}
-          <label><span>Minimum FPS</span><input name="target" type="number" min="1" max="500" placeholder="Any FPS"></label>
+          <button type="button" class="secondary" id="discover-toggle" aria-expanded="false" aria-controls="discover-performance">More filters {{ icon('chevron') }}</button>
           <button class="primary">Find games</button>
         </div>
-        <p class="feature-status">Partial matches pass all listed checks. Missing requirements remain unverified. FPS uses catalog estimates. Clear Minimum FPS to include games without estimates.</p>
+        <div id="discover-performance" class="motion-disclosure" hidden><div>
+          <div class="form-grid performance-fields">
+            {% call select_field('Resolution') %}<select name="resolution"><option>1080p</option><option>1440p</option><option>4K</option></select>{% endcall %}
+            {% call select_field('Graphics preset') %}<select name="preset"><option>Low</option><option>Medium</option><option selected>High</option><option>Ultra</option></select>{% endcall %}
+            <label><span>Minimum FPS</span><input name="target" type="number" min="1" max="500" placeholder="Any FPS"></label>
+          </div>
+          <div class="feature-toolbar">
+            <p>Leave Minimum FPS blank to include games without estimates.</p>
+            <button type="button" class="secondary" id="discover-reset">Reset filters</button>
+          </div>
+        </div></div>
       </form>
-      <section class="library-overview">
-        <p id="discover-status" role="status"></p>
+      <section class="library-overview discover-results" aria-label="Game matches">
+        <div class="feature-header">
+          <p id="discover-status" role="status"></p>
+          <span id="discover-criteria"></span>
+        </div>
+        <div id="discover-preview">{{ game_grid_skeleton('discover-skeleton', true) }}</div>
         <ul class="game-card-grid" id="discover-games" hidden></ul>
-        <button class="secondary" id="discover-any" hidden>Search without an FPS limit</button>
+          <div class="discover-pagination">
+          <button class="secondary" id="discover-any" hidden>Search without an FPS limit</button>
         <button class="secondary" id="discover-more" hidden>Find more games</button>
+        </div>
+        <p class="discover-note">Partial data means all listed checks passed, but some requirements are missing. FPS values are catalog estimates.</p>
       </section>
     {% elif page in ['/library', '/wishlist'] %}
       {% set wishlist = page == '/wishlist' %}
@@ -356,7 +391,7 @@
       <div class="page-heading"><div><h1>Settings</h1><p>Manage data sources and check Groq availability.</p></div><button class="primary" id="refresh" type="button">{{ icon('refresh') }} Refresh data</button></div>
       <form class="panel section-card feature-panel" id="performance-settings">
         <h2>Performance preferences</h2>
-        <p class="feature-status">Defaults for this browser. Changing resolution or target FPS on a game page also updates these preferences.</p>
+        <p class="feature-status">Game pages share this resolution and always start at 60 FPS. The saved target applies to game cards, comparisons and Discover.</p>
         <div class="form-grid performance-fields">
           {% call select_field('Preferred resolution') %}<select name="resolution"><option>1080p</option><option>1440p</option><option>4K</option></select>{% endcall %}
           <label><span>Target FPS</span><input name="target" type="number" min="1" max="500" required></label>
