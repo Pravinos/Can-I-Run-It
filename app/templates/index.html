@@ -31,7 +31,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>{{ 'Wishlist · ' if page == '/wishlist' else 'My Library · ' if page == '/library' else 'My PC · ' if page == '/my-pc' else 'Settings · ' if page == '/settings' else '' }}Can I Run It?</title>
+  <title>{{ 'Wishlist · ' if page == '/wishlist' else 'Discover | ' if page == '/discover' else 'My Library · ' if page == '/library' else 'My PC · ' if page == '/my-pc' else 'Settings · ' if page == '/settings' else '' }}Can I Run It?</title>
   <link rel="preload" href="/static/fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/fonts/space-mono.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/styles.css?v={{ ui_revision }}">
@@ -47,6 +47,7 @@
       <nav aria-label="Main navigation">
         <span class="nav-pill" aria-hidden="true"></span>
         <a href="/" {% if page == '/' %}aria-current="page"{% elif game_key %}aria-current="location"{% endif %}>Games</a>
+        <a href="/discover" aria-label="Discover games" {% if page == '/discover' %}aria-current="page"{% endif %}>Discover</a>
         <a href="/library" {% if page == '/library' %}aria-current="page"{% endif %}>My Library</a>
         <a href="/wishlist" {% if page == '/wishlist' %}aria-current="page"{% endif %}>Wishlist</a>
         <a href="/my-pc" {% if page == '/my-pc' %}aria-current="page"{% endif %}>My PC</a>
@@ -119,6 +120,25 @@
         {{ game_grid_skeleton('popular-games-skeleton') }}
         <ol class="game-card-grid" id="popular-games" hidden></ol>
       </section>
+    {% elif page == '/discover' %}
+      <div class="page-heading"><div><h1>Discover games</h1><p>Find games that match the hardware selected in <a href="/my-pc">My PC</a>.</p></div></div>
+      <form class="panel section-card feature-panel" id="discover-form">
+        <div class="form-grid performance-fields">
+          <label><span>Game title</span><input name="q" type="search" maxlength="120" placeholder="All games"></label>
+          {% call select_field('Requirements') %}<select name="tier"><option value="minimum">Minimum</option><option value="recommended">Recommended</option></select>{% endcall %}
+          {% call select_field('Resolution') %}<select name="resolution"><option>1080p</option><option>1440p</option><option>4K</option></select>{% endcall %}
+          {% call select_field('Graphics preset') %}<select name="preset"><option>Low</option><option>Medium</option><option selected>High</option><option>Ultra</option></select>{% endcall %}
+          <label><span>Minimum FPS</span><input name="target" type="number" min="1" max="500" placeholder="Any FPS"></label>
+          <button class="primary">Find games</button>
+        </div>
+        <p class="feature-status">Partial matches pass all listed checks. Missing requirements remain unverified. FPS uses catalog estimates. Clear Minimum FPS to include games without estimates.</p>
+      </form>
+      <section class="library-overview">
+        <p id="discover-status" role="status"></p>
+        <ul class="game-card-grid" id="discover-games" hidden></ul>
+        <button class="secondary" id="discover-any" hidden>Search without an FPS limit</button>
+        <button class="secondary" id="discover-more" hidden>Find more games</button>
+      </section>
     {% elif page in ['/library', '/wishlist'] %}
       {% set wishlist = page == '/wishlist' %}
       {% set collection = 'wishlist' if wishlist else 'library' %}
@@ -126,7 +146,7 @@
         <div class="page-heading">
           <div>
             <div class="collection-title"><h1 id="library-heading">{{ 'Wishlist' if wishlist else 'My Library' }}</h1><span class="desktop-only" id="collection-total"></span></div>
-            <p>Compatibility and expected FPS at 1080p for {{ 'games you plan to get' if wishlist else 'your saved games' }}.</p>
+            <p>Compatibility and expected FPS at <span data-resolution>1080p</span> for {{ 'games you plan to get' if wishlist else 'your saved games' }}.</p>
           </div>
           <div class="desktop-only desktop-actions">
             {% if not wishlist %}<a class="button secondary" href="#steam-import-heading">Import from Steam</a>{% endif %}
@@ -137,7 +157,7 @@
           <legend class="visually-hidden">Filter and sort saved games</legend>
           <div class="collection-tools form-grid">
             <label><span>Search saved games</span><input id="library-search" type="search" placeholder="Game title"></label>
-            {% call select_field('Compatibility') %}<select id="library-compatibility"><option value="">All verdicts</option><option value="runs">Meets recommended</option><option value="playable">Playable</option><option value="below">Below minimum</option><option value="unknown">Unverified or unavailable</option></select>{% endcall %}
+            {% call select_field('Compatibility') %}<select id="library-compatibility"><option value="">All verdicts</option><option value="runs">Meets recommended</option><option value="playable">Playable</option><option value="below">Below minimum</option><option value="space">Needs space</option><option value="unknown">Unverified or unavailable</option></select>{% endcall %}
             {% call select_field('Sort by') %}<select id="library-sort" aria-describedby="library-fps-help"><option value="recent">Recently saved</option><option value="name">Title A–Z</option><option value="fps">Highest 1080p FPS</option></select>{% endcall %}
             <button type="button" class="secondary" id="more-filters" aria-controls="extra-filters" aria-expanded="false">More filters</button>
             <button type="button" class="secondary" id="list-view" aria-pressed="false">List view</button>
@@ -145,9 +165,9 @@
           <div id="extra-filters" hidden>
             <div class="form-grid">
             {% call select_field('Free disk space') %}<select id="library-space"><option value="">Any space</option><option value="fits">Enough space</option><option value="short">Needs space</option><option value="unknown">Space unknown</option></select>{% endcall %}
-            <label><span>Minimum 1080p FPS</span><input id="library-fps" type="number" min="1" max="500" placeholder="Any FPS" aria-describedby="library-fps-help"></label>
+            <label><span>Minimum <span data-resolution>1080p</span> FPS</span><input id="library-fps" type="number" min="1" max="500" placeholder="Any FPS" aria-describedby="library-fps-help"></label>
             </div>
-            <p id="library-fps-help">FPS uses the fastest available preset at 1080p.</p>
+            <p id="library-fps-help">FPS uses the fastest available preset at <span data-resolution>1080p</span>. Cards show the highest preset reaching <span id="library-target"></span> FPS, or the fastest available.</p>
           </div>
           <div class="feature-toolbar">
             <div class="desktop-only" id="verdict-filters" role="group" aria-label="Filter by compatibility"></div>
@@ -334,6 +354,16 @@
       </section>
     {% elif page == '/settings' %}
       <div class="page-heading"><div><h1>Settings</h1><p>Manage data sources and check Groq availability.</p></div><button class="primary" id="refresh" type="button">{{ icon('refresh') }} Refresh data</button></div>
+      <form class="panel section-card feature-panel" id="performance-settings">
+        <h2>Performance preferences</h2>
+        <p class="feature-status">Defaults for this browser. Changing resolution or target FPS on a game page also updates these preferences.</p>
+        <div class="form-grid performance-fields">
+          {% call select_field('Preferred resolution') %}<select name="resolution"><option>1080p</option><option>1440p</option><option>4K</option></select>{% endcall %}
+          <label><span>Target FPS</span><input name="target" type="number" min="1" max="500" required></label>
+          <button class="primary">Save preferences</button>
+        </div>
+        <p role="status" id="preference-status"></p>
+      </form>
       <section class="panel settings-panel" aria-labelledby="sources-heading">
         <div class="section-heading"><h2 id="sources-heading">Data sources</h2><span id="source-summary" class="desktop-only" role="status"></span></div>
         {{ settings_skeleton('sources-skeleton', ['medium', 'wide', 'short', 'medium']) }}

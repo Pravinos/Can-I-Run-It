@@ -1,6 +1,33 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
+function readPreferences() {
+  const defaults = {resolution: "1080p", target: 60};
+  try {
+    const resolution = localStorage.getItem("canirunit.resolution");
+    const target = Number(localStorage.getItem("canirunit.fpsTarget"));
+    if (["1080p", "1440p", "4K"].includes(resolution)) defaults.resolution = resolution;
+    if (Number.isInteger(target) && target >= 1 && target <= 500) defaults.target = target;
+  } catch { /* Storage may be disabled. */ }
+  return defaults;
+}
+
+const preferences = readPreferences();
+function savePreferences(resolution, target) {
+  Object.assign(preferences, {resolution, target});
+  try {
+    localStorage.setItem("canirunit.resolution", resolution);
+    localStorage.setItem("canirunit.fpsTarget", target);
+    return true;
+  } catch { return false; }
+}
+
+window.addEventListener("pageshow", ({persisted}) => {
+  if (!persisted) return;
+  const current = readPreferences();
+  if (current.resolution !== preferences.resolution || current.target !== preferences.target) location.reload();
+});
+
 const setExpanded = (node, open) => {
   node.inert = !open;
   node.hidden = !open;
@@ -131,7 +158,7 @@ async function flushTileVerdicts() {
   let verdicts = new Map();
   try {
     const {results} = await call("/api/verdicts", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({appIds: [...batch.keys()]})});
+      body: JSON.stringify({...preferences, appIds: [...batch.keys()]})});
     verdicts = new Map(results.map((result) => [result.appId, result]));
   } catch { /* A verdict lookup does not prevent opening a game. */ }
   for (const [id, targets] of batch) {
@@ -145,7 +172,7 @@ async function flushTileVerdicts() {
 
 function renderTileVerdict(slot, id, result, index) {
   const states = {runs: ["RUNS", "pass"], playable: ["PLAYABLE", "pass"],
-    below: ["BELOW MIN", "fail"], unknown: ["NO DATA", "neutral"]};
+    space: ["NEEDS SPACE", "fail"], match: ["MATCH", "pass"], below: ["BELOW MIN", "fail"], unknown: ["NO DATA", "neutral"]};
   const [defaultLabel, tone] = states[result?.status] || states.unknown;
   const label = result?.status === "unknown" ? ({partial: "PARTIAL DATA", unresolved: "UNVERIFIED", unavailable: "UNAVAILABLE"}[result.unknownReason] || "UNAVAILABLE") : defaultLabel;
   const badge = text("span", label, "tile-verdict " + tone);
@@ -305,6 +332,10 @@ function setupRecentGames() {
 }
 
 function libraryPage(collection) {
+  for (const node of document.querySelectorAll("[data-resolution]")) node.textContent = preferences.resolution;
+  byId("library-target").textContent = preferences.target;
+  byId("library-sort").querySelector('[value="fps"]').textContent = "Highest " + preferences.resolution + " FPS";
+  byId("comparison-resolution").value = preferences.resolution;
   const list = byId("library-games");
   const status = byId("library-status");
   const empty = byId("library-empty");
@@ -409,14 +440,14 @@ function libraryPage(collection) {
     const needsMetrics = compatibility.value || space.value || fps.value || sort.value === "fps";
     if (!needsMetrics || metrics) { draw(); return; }
     const generation = revision;
-    report(filterStatus, "Checking compatibility and 1080p FPS…");
+    report(filterStatus, "Checking compatibility and " + preferences.resolution + " FPS…");
     try {
       pending ||= (async () => {
         const ids = games.map(({id}) => id);
         const results = new Map();
         for (let start = 0; start < ids.length; start += 20) {
           if (generation !== revision) break;
-          const batch = await call("/api/library/metrics", jsonRequest("POST", {appIds: ids.slice(start, start + 20)}));
+          const batch = await call("/api/library/metrics", jsonRequest("POST", {...preferences, appIds: ids.slice(start, start + 20)}));
           for (const result of batch.results) results.set(result.appId, result);
         }
         return results;
@@ -1590,6 +1621,7 @@ function comparisonFps(container, result) {
     return;
   }
   container.append(text("strong", fpsLabel(result) + " FPS"), badge(result.status));
+  if (fpsValue(result) >= preferences.target) container.append(text("span", "Meets " + preferences.target + " FPS target", "cell-note"));
   if (result.status === "measured") container.append(text("span", result.cpu_match === true ? "Matching CPU" : result.cpu_match === false ? "Different CPU" : "CPU match unknown", "cell-note"));
   if (result.cap) container.append(text("span", "Model cap", "cell-note"));
   container.append(details(result.source || "Source details", result.details || "", result.url));
@@ -1750,7 +1782,7 @@ async function comparisonPage(collection) {
             column(row, TIERS[tier]);
             for (const side of ["baseline", "candidate"]) {
               const entry = game[side].tiers[tier];
-              row.insertCell().append(badge(entry.status, VERDICTS[entry.status]));
+              row.insertCell().append(badge(entry.status, tierLabel(entry)));
             }
           }
           for (const preset of PERFORMANCE_PRESETS) {
@@ -1831,6 +1863,22 @@ function details(label, content, url) {
 
 const requirementRowId = (key) => "requirement-" + key.replace(":", "-");
 
+function requiredSpace(bytes) {
+  return gib(Math.ceil(bytes * 10 / 1024 ** 3) * 1024 ** 3 / 10);
+}
+
+function failureLabel(row, tier) {
+  if (row.key === "storage" && row.space) return "Free up " + requiredSpace(row.space.needed - row.space.free);
+  if (row.key === "ram" && row.shortfall) return "Requires " + requiredSpace(row.shortfall) + " more RAM";
+  if (row.key === "os") return "Operating system incompatible";
+  return row.label + " below " + tier;
+}
+
+function tierLabel(tier) {
+  const failures = tier.rows.filter((row) => row.status === "fail");
+  return failures.length === 1 && failures[0].key === "storage" ? "Needs space" : VERDICTS[tier.status];
+}
+
 function renderCompatibility(data, tiers, status, entrance = false) {
   const {minimum, recommended} = tiers;
   let headline = "Compatibility is unverified";
@@ -1859,8 +1907,20 @@ function renderCompatibility(data, tiers, status, entrance = false) {
     tone = "pass";
     marker = icon("check");
     if (otherStatus === "fail") shortfallTier = otherTier;
+  } else if (status === "space") {
+    const {needed, free} = minimum.rows.find((row) => row.key === "storage" && row.status === "fail").space;
+    headline = "Free up " + requiredSpace(needed - free);
+    const hardware = minimum.rows.filter((row) => row.key !== "storage");
+    description = "Choose another install drive in My PC or clear space on this drive. " +
+      (hardware.length && !data.game.partial && hardware.every((row) => row.status === "pass")
+        ? "All other minimum checks pass." : "Some hardware requirements remain unverified.");
+    shortfallTier = "minimum";
+    tone = "fail";
+    marker = "!";
   } else if (status === "below") {
-    headline = "Below minimum requirements";
+    const failures = minimum.rows.filter((row) => row.status === "fail" && row.key !== "storage");
+    const issue = failures[0];
+    headline = failures.length === 1 ? failureLabel(issue, "minimum") : "Below minimum requirements";
     description = "Estimated FPS assumes the game starts. Hardware below the minimum can cause crashes or prevent launch.";
     shortfallTier = "minimum";
     tone = "fail";
@@ -1897,7 +1957,7 @@ function renderCompatibility(data, tiers, status, entrance = false) {
     const profile = profiles[shortfallTier === "minimum" ? 0 : 1];
     for (const [key, row] of profile) {
       if (row.status !== "fail") continue;
-      const jump = link(row.label + " below " + shortfallTier, "#" + requirementRowId(key));
+      const jump = link(failureLabel(row, shortfallTier), "#" + requirementRowId(key));
       jump.id = "jump-" + requirementRowId(key);
       const item = text("li");
       item.append(jump);
@@ -1909,7 +1969,7 @@ function renderCompatibility(data, tiers, status, entrance = false) {
     const tier = tiers[key];
     const card = text("section", "", "panel verdict");
     const state = tier.status === "missing" && key === "recommended" ? "No recommended requirements available" :
-      (matchesAvailable(tier) ? "Matches available requirements" : VERDICTS[tier.status]);
+      (matchesAvailable(tier) ? "Matches available requirements" : tierLabel(tier));
     const header = text("div", "", "section-heading");
     header.append(text("h2", label), badge(tier.status, state));
     card.append(header);
@@ -2221,12 +2281,9 @@ async function gamePage(key) {
   const fpsResults = byId("fps-results");
   const fpsStatus = byId("fps-status");
   const targetInput = byId("fps-target");
-  const targetKey = "canirunit.fpsTarget";
-  let target = 60;
-  try {
-    const stored = Number(localStorage.getItem(targetKey));
-    if (Number.isInteger(stored) && stored >= 1 && stored <= 500) target = stored;
-  } catch { /* The target is still usable in this tab. */ }
+  let target = preferences.target;
+  const initialResolution = preferences.resolution;
+  resolution.querySelector('[value="' + initialResolution + '"]').checked = true;
   targetInput.value = target;
   const shortcuts = byId("target-shortcuts");
   function markTarget() {
@@ -2256,7 +2313,7 @@ async function gamePage(key) {
     target = Number(targetInput.value);
     markTarget();
     report(byId("fps-target-help"), "Choose a target to highlight the highest preset that reaches it.");
-    try { localStorage.setItem(targetKey, target); } catch { /* This tab retains the target. */ }
+    if (!savePreferences(preferences.resolution, target)) toast("Preferences apply to this page only.");
     if (displayedRows) renderFps(displayedRows, rowResolution, {target});
   });
   setupExplanationHelp();
@@ -2271,7 +2328,7 @@ async function gamePage(key) {
     fpsResults.setAttribute("aria-busy", "true");
     report(fpsStatus, "Loading " + selected + "…" + (displayedResolution ? " Showing " + displayedResolution + "." : ""));
     try {
-      const original = force !== true && selected === "1080p" && baseResult;
+      const original = force !== true && selected === initialResolution && baseResult;
       const rows = original ? original.fpsRows : await call(gameApi(key, "fps") + "?resolution=" +
         encodeURIComponent(selected), {signal: fpsRequest.signal});
       if (captured === sequence) {
@@ -2298,7 +2355,8 @@ async function gamePage(key) {
     }
   }
   try {
-    const data = await call(gameApi(key, "result"));
+    const query = initialResolution === "1080p" && target === 60 ? "" : "?" + new URLSearchParams(preferences);
+    const data = await call(gameApi(key, "result") + query);
     baseResult = data;
     rememberGame(data.game);
     byId("game-title").textContent = data.game.name;
@@ -2323,7 +2381,7 @@ async function gamePage(key) {
     renderCompatibility(data, data.tiers, data.status, true);
     byId("game-content").hidden = false;
     displayedRows = data.fpsRows;
-    rowResolution = "1080p";
+    rowResolution = initialResolution;
     renderFps(displayedRows, rowResolution, {initial: true, target, fullReveal});
     byId("fps-retry").hidden = hasFps(displayedRows);
     const matchBackdrop = () => {
@@ -2333,9 +2391,12 @@ async function gamePage(key) {
     };
     matchBackdrop();
     if ("ResizeObserver" in window) new ResizeObserver(matchBackdrop).observe(byId("main"));
-    displayedResolution = hasFps(data.fpsRows) ? "1080p" : null;
-    report(fpsStatus, "1080p · By graphics preset");
-    resolution.addEventListener("change", reloadFps);
+    displayedResolution = hasFps(data.fpsRows) ? initialResolution : null;
+    report(fpsStatus, initialResolution + " · By graphics preset");
+    resolution.addEventListener("change", (event) => {
+      if (!savePreferences(event.target.value, target)) toast("Preferences apply to this page only.");
+      reloadFps();
+    });
     const explain = byId("explain");
     explain?.addEventListener("click", async () => {
       const output = byId("explanation");
@@ -2372,7 +2433,78 @@ async function gamePage(key) {
   }
 }
 
+function discoverPage() {
+  const form = byId("discover-form");
+  const list = byId("discover-games");
+  const more = byId("discover-more");
+  const any = byId("discover-any");
+  const status = byId("discover-status");
+  form.elements.resolution.value = preferences.resolution;
+  form.elements.target.value = preferences.target;
+  let request, filters, offset, games;
+  async function search(reset) {
+    request?.abort();
+    request = new AbortController();
+    const {signal} = request;
+    if (reset) {
+      filters = new URLSearchParams(new FormData(form));
+      if (!filters.get("target")) filters.delete("target");
+      offset = 0;
+      games = [];
+      list.replaceChildren();
+      list.hidden = true;
+    }
+    more.disabled = true;
+    any.hidden = true;
+    report(status, "Checking catalog games against your PC...");
+    try {
+      const result = await call("/api/discover?" + filters + "&offset=" + offset, {signal});
+      if (signal.aborted) return;
+      games.push(...result.games);
+      offset = result.next;
+      const verdicts = new Map(games.map((game) => [game.id, game.partial ?
+        {status: "unknown", unknownReason: "partial"} : {status: "match"}]));
+      renderGameCards(list, games, ({year, fps}) => [year, fps ?
+        "Est. " + formatFps(fps.range || fps.fps) + " FPS" + (fps.cap ? " (capped)" : "") :
+        "No FPS estimate"].filter(Boolean).join(" / "), "library-art", null, verdicts);
+      const criteria = [filters.get("tier") + " requirements", filters.get("resolution"), filters.get("preset"),
+        filters.has("target") ? filters.get("target") + "+ FPS" : "any FPS"].join(", ");
+      report(status, (games.length ? games.length + (games.length === 1 ? " match shown" : " matches shown") :
+        offset === null ? "No matches. Try a lower preset or clear Minimum FPS" :
+        "No matches yet. Continue checking the catalog") + " (" + criteria + ").");
+      any.hidden = games.length > 0 || !filters.has("target");
+      more.hidden = offset === null;
+      more.textContent = games.length ? "Find more games" : "Check more games";
+    } catch (error) {
+      if (signal.aborted) return;
+      report(status, error.message, true);
+      more.textContent = "Try again";
+      more.hidden = false;
+    } finally {
+      if (!signal.aborted) more.disabled = false;
+    }
+  }
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    search(true);
+  });
+  any.addEventListener("click", () => {
+    form.elements.target.value = "";
+    form.requestSubmit();
+  });
+  more.addEventListener("click", () => search(false));
+  search(true);
+}
+
 async function settingsPage() {
+  const form = byId("performance-settings");
+  form.elements.resolution.value = preferences.resolution;
+  form.elements.target.value = preferences.target;
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const saved = savePreferences(form.elements.resolution.value, form.elements.target.valueAsNumber);
+    report(byId("preference-status"), saved ? "Preferences saved." : "Browser storage is disabled. Preferences could not be saved.", !saved);
+  });
   const status = byId("settings-status");
   const button = byId("refresh");
   const sources = byId("sources");
@@ -2513,6 +2645,7 @@ async function settingsPage() {
 
 const page = document.body.dataset.page;
 if (page === "/") home();
+else if (page === "/discover") discoverPage();
 else if (page === "/library" || page === "/wishlist") {
   const collection = page.slice(1);
   libraryPage(collection);

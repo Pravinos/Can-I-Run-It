@@ -202,6 +202,8 @@ def compatibility(game, profile, rankings):
 
 
 class VerdictBatch(BaseModel):
+    resolution: Literal["1080p", "1440p", "4K"] = "1080p"
+    target: int = Field(default=60, ge=1, le=500)
     appIds: list[str] = Field(min_length=1, max_length=20)
 
 
@@ -213,7 +215,8 @@ class SteamImport(BaseModel):
 def verdict_status(tiers):
     minimum, recommended = (tiers[name]["status"] for name in ("minimum", "recommended"))
     if minimum == "fail":
-        return "below"
+        failures = {row["key"] for row in tiers["minimum"]["rows"] if row["status"] == "fail"}
+        return "space" if failures == {"storage"} else "below"
     if minimum == recommended == "pass":
         return "runs"
     if "pass" in (minimum, recommended):
@@ -221,13 +224,13 @@ def verdict_status(tiers):
     return "unknown"
 
 
-def headline_fps(rows):
+def headline_fps(rows, target=60):
     preset_order = ("Low", "Medium", "High", "Ultra")
     candidates = [(row["range"][0] if row.get("range") else row.get("fps"), row)
                   for row in rows if row["status"] in {"measured", "estimated"}]
     candidates = [(fps, row) for fps, row in candidates if isinstance(fps, (int, float))]
     candidates.sort(key=lambda pair: preset_order.index(pair[1]["preset"]), reverse=True)
-    return next((row for fps, row in candidates if fps >= 60),
+    return next((row for fps, row in candidates if fps >= target),
                 max(candidates, key=lambda pair: pair[0], default=(None, None))[1])
 
 
@@ -287,6 +290,7 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         return response
 
     @app.get("/")
+    @app.get("/discover")
     @app.get("/library")
     @app.get("/wishlist")
     @app.get("/my-pc")
@@ -451,9 +455,7 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
 
                 async def build_result(snapshot):
                     profile = snapshot["profile"]
-                    result = await cached_result(provider, game, profile, profile_hash(profile))
-                    if body.resolution != "1080p":
-                        result = {**result, "fpsRows": await provider.fps(game, profile, body.resolution)}
+                    result = await cached_result(provider, game, profile, profile_hash(profile), body.resolution)
                     return {"tiers": result["tiers"], "fpsRows": result["fpsRows"]}
 
                 before, after = await asyncio.gather(build_result(baseline), build_result(candidate))
@@ -590,27 +592,26 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         rankings = await request.app.state.providers.rankings_for(game, profile)
         return compatibility(game, profile, rankings)
 
-    async def game_result(provider, game, profile):
+    async def game_result(provider, game, profile, resolution):
         rankings = provider.rankings()
         tiers = compatibility(game, profile, rankings)
         pending = any(row["key"] in {"cpu", "gpu"} and row["status"] == "unknown"
                       for tier in tiers.values() for row in tier["rows"])
-        fps_task = provider.fps(game, profile, "1080p")
+        fps_task = provider.fps(game, profile, resolution)
         if pending:
             rows, rankings = await asyncio.gather(fps_task, provider.rankings_for(game, profile))
             tiers = compatibility(game, profile, rankings)
         else:
             rows = await fps_task
         return {"tiers": tiers, "status": verdict_status(tiers),
-                "unknownReason": ("partial" if game["partial"] else "unresolved" if any(tier["rows"] for tier in tiers.values()) else "unavailable"), "fpsRows": rows,
-                "headlineFps": headline_fps(rows)}
+                "unknownReason": ("partial" if game["partial"] else "unresolved" if any(tier["rows"] for tier in tiers.values()) else "unavailable"), "fpsRows": rows}
 
     def profile_hash(profile):
         return hashlib.sha256(json.dumps(profile, sort_keys=True).encode()).hexdigest()
 
-    async def cached_result(provider, game, profile, fingerprint):
+    async def cached_result(provider, game, profile, fingerprint, resolution="1080p"):
         version = storage.data_version()
-        key = (game["id"], fingerprint, version, game["updated"])
+        key = (game["id"], fingerprint, resolution, version, game["updated"])
         now = time.monotonic()
         if key in verdict_cache and verdict_cache[key][0] > now:
             verdict_cache.move_to_end(key)
@@ -618,7 +619,7 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
 
         async def compute():
             try:
-                result = await game_result(provider, game, profile)
+                result = await game_result(provider, game, profile, resolution)
                 verdict_cache[key] = (time.monotonic() + 300, result)
                 verdict_cache.move_to_end(key)
                 if len(verdict_cache) > 256:
@@ -632,10 +633,11 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         return await asyncio.shield(verdict_pending[key])
 
     @app.get("/api/games/{key}/result")
-    async def result(request: Request, key: str):
+    async def result(request: Request, key: str, resolution: Literal["1080p", "1440p", "4K"] = "1080p",
+                     target: int = Query(60, ge=1, le=500)):
         game, profile = await game_and_profile(request, key)
-        result = await cached_result(request.app.state.providers, game, profile, profile_hash(profile))
-        return {**result, "game": {name: value for name, value in game.items() if name != "row"}, "profile": profile}
+        result = await cached_result(request.app.state.providers, game, profile, profile_hash(profile), resolution)
+        return {**result, "headlineFps": headline_fps(result["fpsRows"], target), "game": {name: value for name, value in game.items() if name != "row"}, "profile": profile}
 
     async def batch_verdicts(request, batch, include_metrics=False):
         saved = await inventory()
@@ -644,7 +646,7 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
         concurrency = asyncio.Semaphore(4)
 
         async def tile(key):
-            entry = {"appId": key, "status": "unknown", "fps": None, "fpsSource": None, "preset": None, "resolution": "1080p"}
+            entry = {"appId": key, "status": "unknown", "fps": None, "fpsSource": None, "preset": None, "resolution": batch.resolution}
             if include_metrics:
                 entry.update(space="unknown", peakFps=None)
             async with concurrency:
@@ -654,10 +656,10 @@ def create_app(db_path=None, transport=None, scanner=scan, groq_key=None, offlin
                     if error.status_code == 404:
                         return entry
                     raise
-                result = await cached_result(request.app.state.providers, game, profile, fingerprint)
+                result = await cached_result(request.app.state.providers, game, profile, fingerprint, batch.resolution)
             entry["status"] = result["status"]
             entry["unknownReason"] = result["unknownReason"]
-            headline = result["headlineFps"]
+            headline = headline_fps(result["fpsRows"], batch.target)
             if headline:
                 entry.update(fps=headline.get("range") or headline.get("fps"), fpsSource=headline["status"],
                              preset=headline["preset"].lower())

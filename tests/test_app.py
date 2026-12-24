@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.compatibility import GIB, cpu_identity, evaluate, gpu_identity, parse
 from app.hardware import _unique_pci_adapters, selected_profile
-from app.main import ORIGIN, ROOT, Suggestion, create_app, validate_suggestions
+from app.main import ORIGIN, ROOT, Suggestion, create_app, validate_suggestions, verdict_status
 from app.offline_data import cpu_rendering_scores, reference_scores
 from app.providers import Providers, csv_fps, measured_rows, steam_payload
 from app.steam_library import installed_apps
@@ -63,6 +63,34 @@ def test_steam_scan_and_selective_import(tmp_path):
         assert web.post(path + "/import", json={"appIds": ["620"]}).json() == {"added": 0}
         assert [game["id"] for game in web.get("/api/library").json()["games"]] == ["620"]
         assert [game["saved"] for game in web.get(path).json()["games"]] == [False, True]
+
+
+def test_storage_only_failure_and_mixed_failures():
+    tiers = {"recommended": {"status": "missing"}}
+    for ram, expected in ((8, "space"), (48, "below")):
+        tier = evaluate(parse(f"Memory: {ram} GB\nStorage: 150 GB"), PROFILE, {}, False)
+        tiers["minimum"] = tier
+        assert verdict_status(tiers) == expected
+        if ram == 48:
+            assert next(row for row in tier["rows"] if row["key"] == "ram")["shortfall"] == 16 * GIB
+
+
+def test_performance_preferences_use_resolution_and_target(tmp_path, monkeypatch):
+    async def fps(self, game, profile, resolution):
+        return [{"preset": preset, "status": "estimated", "fps": value if resolution == "1080p" else value // 2}
+                for preset, value in (("High", 120), ("Ultra", 80))]
+
+    monkeypatch.setattr(Providers, "fps", fps)
+    with client(tmp_path, offline=True) as web:
+        for resolution, target, preset, value in [("1080p", 60, "ultra", 80), ("4K", 60, "high", 60),
+                                                  ("4K", 30, "ultra", 40), ("1080p", 100, "high", 120)]:
+            prefs = {"resolution": resolution, "target": target}
+            detail = web.get(f"/api/games/{CYBERPUNK}/result", params=prefs).json()
+            assert detail["headlineFps"]["fps"] == value
+            for path in ("/api/verdicts", "/api/library/metrics"):
+                item = web.post(path, json={**prefs, "appIds": [CYBERPUNK]}).json()["results"][0]
+                assert (item["resolution"], item["preset"], item["fps"]) == (resolution, preset, value)
+        assert web.post("/api/verdicts", json={"target": 501, "appIds": [CYBERPUNK]}).status_code == 422
 
 
 def test_discovery_uses_selected_hardware_and_fps_filters(tmp_path):

@@ -159,7 +159,7 @@ const {chromium} = require('playwright');
     const {status, unknownReason} = results.find(({appId}) => appId === '1091500');
     const badge = savedCard.locator('.tile-verdict');
     await badge.waitFor();
-    const verdictLabels = {runs: 'RUNS', playable: 'PLAYABLE', below: 'BELOW MIN', unknown: {partial: 'PARTIAL DATA', unresolved: 'UNVERIFIED', unavailable: 'UNAVAILABLE'}[unknownReason] || 'UNAVAILABLE'};
+    const verdictLabels = {runs: 'RUNS', playable: 'PLAYABLE', below: 'BELOW MIN', space: 'NEEDS SPACE', unknown: {partial: 'PARTIAL DATA', unresolved: 'UNVERIFIED', unavailable: 'UNAVAILABLE'}[unknownReason] || 'UNAVAILABLE'};
     assert((await badge.textContent()).startsWith(verdictLabels[status]));
     const libraryWidth = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
     assert(libraryWidth[0] <= libraryWidth[1], 'Mobile library viewport overflow');
@@ -174,10 +174,10 @@ const {chromium} = require('playwright');
     await removeFromLibrary.waitFor();
     const mobileHeader = await page.locator('.game-heading-toolbar').evaluate((toolbar) => {
       const back = toolbar.querySelector('a').getBoundingClientRect();
-      const action = toolbar.querySelector('button').getBoundingClientRect();
-      return Math.abs(back.top - action.top) < 2 && action.right <= innerWidth;
+      const [library, wishlist] = [...toolbar.querySelectorAll('button')].map(button => button.getBoundingClientRect());
+      return back.bottom <= library.top && library.right <= wishlist.left && wishlist.right <= innerWidth;
     });
-    assert(mobileHeader, 'The library button should fit beside All games at 320px');
+    assert(mobileHeader, 'Both collection buttons should fit below All games at 320px');
     await removeFromLibrary.click();
     await addToLibrary.waitFor();
     await libraryToast.getByText('Removed from your library.', {exact: true}).waitFor();
@@ -215,6 +215,10 @@ const {chromium} = require('playwright');
     await field.press('Enter');
     await page.waitForURL('**/games/1091500');
 
+    await page.evaluate(() => {
+      localStorage.removeItem('canirunit.resolution');
+      localStorage.removeItem('canirunit.fpsTarget');
+    });
     await page.route('**/games/1091500/result', async (route) => {
       const response = await route.fetch();
       const data = await response.json();

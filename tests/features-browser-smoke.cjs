@@ -9,8 +9,8 @@ const {chromium} = require('playwright');
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(base + '/');
-    assert.equal(await page.getByRole('link', {name: 'Discover games'}).count(), 0);
-    assert.equal((await page.request.get(base + '/discover')).status(), 404);
+    assert.equal(await page.getByRole('link', {name: 'Discover games'}).count(), 1);
+    assert.equal((await page.request.get(base + '/discover')).status(), 200);
     await page.goto(base + '/library');
     await page.emulateMedia({reducedMotion: 'no-preference'});
     await page.route('**/api/steam-installed', async (route) => {

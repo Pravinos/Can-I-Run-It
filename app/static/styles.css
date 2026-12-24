@@ -1238,3 +1238,17 @@ details[open] > summary::before { transform: rotate(45deg); }
   #sources [data-source-tone=unknown] .source-state { color: var(--amber); }
   #sources [data-source-tone=fail] .source-state { color: var(--red); }
 }
+
+.form-grid.performance-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; }
+.performance-fields button { min-height: 48px; }
+#discover-more { margin-top: 20px; }
+#discover-status { color: var(--muted); margin-bottom: 16px; }
+#preference-status:empty { display: none; }
+@media (max-width: 720px) {
+  .form-grid.performance-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .top-inner nav a { font-size: clamp(11px, 3vw, 14px); padding-inline: 1px; }
+}
+@media (max-width: 380px) {
+  .form-grid.performance-fields { grid-template-columns: minmax(0, 1fr); }
+  .top-inner nav a { white-space: normal; min-width: 0; }
+}

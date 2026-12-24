@@ -537,7 +537,10 @@ def evaluate(tier, profile, rankings, partial=False, recommended=None):
             required = size(requirement)
             actual = profile.get("ram")
             state = actual >= required if actual is not None and required is not None else None
-            rows.append(_row(key, requirement, quantity(actual), state))
+            row = _row(key, requirement, quantity(actual), state)
+            if state is False:
+                row["shortfall"] = required - actual
+            rows.append(row)
         elif key == "os":
             if needs_64_bit and "64" not in requirement:
                 requirement += " (64-bit)"

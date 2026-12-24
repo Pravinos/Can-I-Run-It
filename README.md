@@ -49,16 +49,25 @@ If PowerShell blocks the launcher script, start the server directly and open the
 | --- | --- |
 | **Games** | Search by title or paste a Steam store link. **Recent searches** lists games you’ve opened. Browse **Top new releases on Steam** and **Most played on Steam** when chart data is available. |
 | **Game page** | Compare your hardware against each requirement, review available FPS by resolution and preset, and save the game to **My Library** or **Wishlist**. |
-| **My Library** | Filter saved games by compatibility, free disk space, or 1080p FPS. Import installed Steam titles or compare two saved PC profiles across your library. |
+| **Discover** | Search the local catalog by hardware requirements, resolution, graphics preset and minimum FPS. |
+| **My Library** | Filter saved games by compatibility, free disk space, or FPS at your preferred resolution. Import installed Steam titles or compare two saved PC profiles across your library. |
 | **Wishlist** | Check games before you buy, compare saved PCs, and move games into your library. |
 | **My PC** | Review detected hardware, choose an install drive, simulate an upgrade, and manage saved desktop and laptop profiles. |
 | **Settings** | Check source versions, update times, network mode, and Groq availability. Use **Refresh data** online to update the catalog, FPS benchmarks, and online hardware scores. A failed refresh keeps the last usable data. |
 
 The app scans the Windows PC running the server for CPU, GPU, dedicated video memory, RAM, Windows version, and local drive information. Automatic GPU selection uses the adapter with the most dedicated video memory. In **My PC**, you can choose a different adapter or simulate an upgrade with CPU, GPU, and RAM overrides. Leave the RAM override blank to use detected RAM. You can also specify dedicated video memory and DirectX support for an overridden GPU. Select **Rescan** to refresh detection or **Reset overrides** to clear simulated values.
 
+## Discover and performance preferences
+
+Choose **Settings** > **Performance preferences** to save a resolution and target FPS in this browser. The defaults are 1080p and 60 FPS. Changing either on a game page updates the same preferences. Game cards use the highest preset that reaches the target or the fastest available preset when none reaches it.
+
+**Discover** checks the selected PC against local catalog requirements. Choose minimum or recommended requirements, a resolution and a graphics preset. Select **Find games** to apply the filters. These filters only affect Discover. Each request checks up to 120 titles and returns up to 12 matches. Continue to check more titles even if the first batch is empty.
+
+**Partial data** means all listed checks for the selected tier pass, but requirements may be missing. Discover uses catalog FPS estimates. Clear **Minimum FPS** to include games without estimates, especially for laptop GPUs. Open a game to see its full results, which may include additional sources.
+
 ## My Library and Wishlist
 
-**My Library** and **Wishlist** are separate collections saved on this PC. A game can appear in both. Open either collection to see compatibility and 1080p FPS for the active setup. Select a game to see its full results.
+**My Library** and **Wishlist** are separate collections saved on this PC. A game can appear in both. Open either collection to see compatibility and FPS at your preferred resolution for the active setup. Select a game to see its full results.
 
 ![Wishlist in list view with Move to library and the PC comparison controls](docs/screenshots/wishlist.png)
 
@@ -67,13 +76,13 @@ Choose **Move to library** on a wishlist entry to save it in My Library and remo
 ### Find a saved game
 
 - Search by title or select a compatibility verdict. On desktop, the counts show how many games match each verdict. Select **List view** to switch between cards and a compact list.
-- Open **More filters** to check free disk space or set a minimum 1080p FPS. **Clear filters** restores the full collection.
+- Open **More filters** to check free disk space or set a minimum FPS. **Clear filters** restores the full collection.
 
 ![My Library with compatibility, disk-space and FPS filters, sorting, and saved game cards](docs/screenshots/my-library.png)
 
-- Cards show **RUNS**, **PLAYABLE**, or **BELOW MIN**. The **≈** symbol marks an FPS estimate. **PARTIAL DATA**, **UNVERIFIED**, and **UNAVAILABLE** identify incomplete requirements, unresolved checks, and missing data.
+- Cards show **RUNS**, **PLAYABLE**, **NEEDS SPACE**, or **BELOW MIN**. **NEEDS SPACE** means storage is the only known minimum failure. Other checks can still be unverified. The **≈** symbol marks an FPS estimate. **PARTIAL DATA**, **UNVERIFIED**, and **UNAVAILABLE** identify incomplete requirements, unresolved checks, and missing data.
 - Remove a game with its card's **×** button or **Remove from library** on the game page. Saved games persist in the local database. **Recent searches** stays in the browser and has its own remove controls.
-- Sort by recently saved, title, or highest 1080p FPS. FPS filters and sorting use the fastest available preset and the lower end of any range. The disk space filter compares the selected drive's free space with the listed minimum space.
+- Sort by recently saved, title, or highest FPS at your preferred resolution. FPS filters and sorting use the fastest available preset and the lower end of any range. The disk space filter compares the selected drive's free space with the listed minimum space.
 
 ### Import installed Steam games
 
@@ -143,7 +152,7 @@ The app uses matching GPU measurements first, then available online forecasts or
 
 Select **Compare presets** in the game summary to jump to **Expected FPS**. Choose **30**, **60**, **120**, or **144** for a quick target, or enter your own.
 
-The on-screen guide marks 60 FPS or higher as **smooth**, 30–59 FPS as **playable**, and under 30 FPS as **choppy**. **Target FPS** defaults to 60 and accepts any whole number from 1 to 500. The graph marker and preset recommendation follow that target at the selected resolution, using the lower end of FPS ranges. The browser remembers the target across games. Actual FPS can vary with game settings and system conditions.
+The on-screen guide marks 60 FPS or higher as **smooth**, 30–59 FPS as **playable**, and under 30 FPS as **choppy**. **Target FPS** defaults to 60 and accepts any whole number from 1 to 500. The graph marker and preset recommendation follow that target at the selected resolution, using the lower end of FPS ranges. The browser remembers the resolution and target across games. Actual FPS can vary with game settings and system conditions.
 
 ## Offline mode and local data
 
