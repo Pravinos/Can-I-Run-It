@@ -358,6 +358,58 @@ function libraryPage(collection) {
   const view = byId("list-view");
   const desktop = matchMedia("(min-width: 1024px)");
   const quick = byId("verdict-filters");
+  const dashboard = byId("performance-dashboard");
+  let band = "";
+  function fpsBand(score) {
+    if (score?.peakFps == null) return "missing";
+    return score.peakFps >= preferences.target ? "hit" : "miss";
+  }
+  function updateDashboard() {
+    if (!dashboard) return;
+    dashboard.hidden = !games.length;
+    byId("dashboard-results").hidden = !metrics;
+    byId("dashboard-retry").hidden = true;
+    if (!metrics || !games.length) return;
+    const counts = {hit: 0, miss: 0, missing: 0, short: 0};
+    let compatible = 0;
+    for (const {id} of games) {
+      const score = metrics.get(id);
+      counts[fpsBand(score)]++;
+      if (score?.space === "short") counts.short++;
+      if (["runs", "playable"].includes(score?.status)) compatible++;
+    }
+    const known = counts.hit + counts.miss;
+    const rate = known ? Math.round(100 * counts.hit / known) + "% reach target" : "No FPS estimates";
+    const status = byId("dashboard-status");
+    status.replaceChildren(text("strong", rate), text("span", known ? counts.hit + " of " + known + " with FPS data" : ""),
+      text("span", compatible + " of " + games.length + " meet minimum requirements"));
+    const segments = dashboard.querySelector(".dashboard-meter").children;
+    [counts.hit, counts.miss, counts.missing].forEach((value, index) => {
+      segments[index].style.flexGrow = value;
+    });
+    for (const button of dashboard.querySelectorAll("[data-band]")) {
+      const key = button.dataset.band;
+      button.firstElementChild.textContent = counts[key];
+      button.disabled = !counts[key];
+      button.setAttribute("aria-pressed", String(key === "short" ? space.value === "short" : band === key));
+    }
+  }
+  if (dashboard) {
+    byId("dashboard-goal").textContent = preferences.resolution + " / " + preferences.target + " FPS";
+    dashboard.addEventListener("toggle", () => { if (dashboard.open && !metrics) filterGames(); });
+    byId("dashboard-retry").addEventListener("click", filterGames);
+    for (const button of dashboard.querySelectorAll("[data-band]")) {
+      button.addEventListener("click", () => {
+        const key = button.dataset.band;
+        const active = button.getAttribute("aria-pressed") === "true";
+        search.value = compatibility.value = space.value = fps.value = band = "";
+        if (!active && key === "short") space.value = "short";
+        else if (!active) band = key;
+        draw();
+      });
+    }
+    fps.addEventListener("input", () => { band = ""; });
+  }
   const tileResults = new Map();
   for (const option of compatibility.options) {
     const button = text("button", option.value === "unknown" ? "Unverified" : option.value ? option.textContent : "All");
@@ -402,10 +454,11 @@ function libraryPage(collection) {
   search.addEventListener("input", filterGames);
   function updateControls() {
     updateCounts();
+    updateDashboard();
     byId("collection-total").textContent = games.length + (games.length === 1 ? " game" : " games");
     const count = Number(Boolean(space.value)) + Number(Boolean(fps.value || !fps.validity.valid));
     more.textContent = count ? "More filters (" + count + ")" : "More filters";
-    clear.hidden = !(search.value || compatibility.value || count || sort.value !== "recent");
+    clear.hidden = !(band || search.value || compatibility.value || count || sort.value !== "recent");
   }
   let games = [];
   let metrics;
@@ -419,7 +472,7 @@ function libraryPage(collection) {
     const matches = games.filter(({id, name}) => {
       if (!name.toLowerCase().includes(query)) return false;
       const score = metrics?.get(id);
-      return (!compatibility.value || score?.status === compatibility.value) &&
+      return (!band || fpsBand(score) === band) && (!compatibility.value || score?.status === compatibility.value) &&
         (!space.value || score?.space === space.value) &&
         (!threshold || (score?.peakFps ?? -1) >= threshold);
     });
@@ -431,16 +484,21 @@ function libraryPage(collection) {
     filters.hidden = !games.length;
     report(filterStatus, !matches.length ? "No saved games match these filters." :
       `Showing ${matches.length} of ${games.length} saved ${games.length === 1 ? "game" : "games"}.`);
+    if (band) {
+      const label = {hit: "At least " + preferences.target + " FPS", miss: "Below " + preferences.target + " FPS", missing: "No FPS data"};
+      filterStatus.append(" " + label[band] + ".");
+    }
   }
 
   async function filterGames() {
     updateControls();
-    if (!fps.validity.valid) {
+    if (!fps.validity.valid && !(dashboard?.open && !metrics)) {
       draw();
       report(filterStatus, "Enter a whole number from 1 to 500 FPS.", true);
       return;
     }
-    const needsMetrics = compatibility.value || space.value || fps.value || sort.value === "fps";
+    if (dashboard?.open && !metrics && games.length) byId("dashboard-status").textContent = "Checking your library...";
+    const needsMetrics = (dashboard?.open && games.length) || compatibility.value || space.value || fps.value || sort.value === "fps";
     if (!needsMetrics || metrics) { draw(); return; }
     const generation = revision;
     report(filterStatus, "Checking compatibility and " + preferences.resolution + " FPS…");
@@ -452,16 +510,26 @@ function libraryPage(collection) {
           if (generation !== revision) break;
           const batch = await call("/api/library/metrics", jsonRequest("POST", {...preferences, appIds: ids.slice(start, start + 20)}));
           for (const result of batch.results) results.set(result.appId, result);
+          if (dashboard && generation === revision) {
+            byId("dashboard-status").textContent = "Checked " + results.size + " of " + ids.length + " games";
+          }
         }
         return results;
       })();
       const results = await pending;
       if (generation === revision) {
         metrics = results;
-        if (fps.validity.valid) draw();
+        draw();
+        if (!fps.validity.valid) report(filterStatus, "Enter a whole number from 1 to 500 FPS.", true);
       }
     } catch (error) {
-      if (generation === revision) report(filterStatus, error.message + " Change a filter to retry.", true);
+      if (generation === revision) {
+        report(filterStatus, error.message + " Change a filter to retry.", true);
+        if (dashboard) {
+          byId("dashboard-status").textContent = "Could not check the full library.";
+          byId("dashboard-retry").hidden = false;
+        }
+      }
     } finally { if (generation === revision) pending = null; }
   }
 
@@ -515,6 +583,8 @@ function libraryPage(collection) {
   async function load() {
     const generation = ++revision;
     metrics = pending = null;
+    band = "";
+    if (dashboard) dashboard.hidden = true;
     const retryFocused = document.activeElement === retry;
     retry.hidden = true;
     list.hidden = true;
@@ -554,6 +624,7 @@ function libraryPage(collection) {
   filters.addEventListener("change", filterGames);
   byId("library-clear").addEventListener("click", () => {
     search.value = compatibility.value = space.value = fps.value = "";
+    band = "";
     search.focus();
     sort.value = "recent";
     draw();

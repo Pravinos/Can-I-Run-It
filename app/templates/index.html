@@ -188,6 +188,24 @@
             <a class="button secondary" href="#comparison-heading">Compare PCs</a>
           </div>
         </div>
+        {% if not wishlist %}
+        <details class="panel" id="performance-dashboard" hidden>
+          <summary>{{ icon('bolt') }}<span>Library performance</span><span id="dashboard-goal"></span></summary>
+          <div class="dashboard-body">
+            <div id="dashboard-status" role="status"></div>
+            <button type="button" class="secondary" id="dashboard-retry" hidden>Retry analysis</button>
+            <div id="dashboard-results" hidden>
+              <div class="dashboard-meter" aria-hidden="true"><span></span><span></span><span></span></div>
+              <div class="dashboard-stats">
+                {% for key, label in [('hit', 'At or above target'), ('miss', 'Below target'), ('missing', 'No FPS data'), ('short', 'Needs disk space')] %}
+                <button type="button" class="secondary" data-band="{{ key }}"><strong></strong><span>{{ label }}</span>{% if key == 'short' %}{{ icon('drive') }}{% endif %}</button>
+                {% endfor %}
+              </div>
+              <p>FPS uses the fastest preset. Disk space is checked separately. Select a count to filter your library.</p>
+            </div>
+          </div>
+        </details>
+        {% endif %}
         <fieldset class="panel section-card feature-panel library-filters" id="library-filters" hidden>
           <legend class="visually-hidden">Filter and sort saved games</legend>
           <div class="collection-tools form-grid">
